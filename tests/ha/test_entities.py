@@ -158,6 +158,8 @@ async def test_device_entities_and_select_force(
             "key": key,
             "name": "Device 1",
             "priority": 10,
+            "flexibility": "preemptible",
+            "power_w": 1000.0,
             "granted": True,
             "reason": "ok",
             "reserved_w": 1000.0,
@@ -207,6 +209,9 @@ async def test_device_entities_and_select_force(
     assert hass.states.get(force_entity_id).state == "on"
     coordinator = hass.data[DOMAIN].coordinator
     assert coordinator.get_device_state(key).override.value == "on"
+    forced_plan = hass.states.get("sensor.housemind_energy_plan")
+    assert forced_plan is not None
+    assert forced_plan.attributes["consumers"][0]["flexibility"] == "forced"
 
     hass.states.async_set("switch.device_1", "on")
     await coordinator.async_refresh()

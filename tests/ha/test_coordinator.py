@@ -105,6 +105,8 @@ async def test_cycle_publishes_plan_contract_and_sources(hass: HomeAssistant) ->
             "key": "device_1",
             "name": "Device 1",
             "priority": 10,
+            "flexibility": "preemptible",
+            "power_w": 1200.0,
             "granted": True,
             "reason": "ok",
             "reserved_w": 1200.0,
@@ -205,6 +207,9 @@ async def test_cycle_preemption_publishes_preempted_by_name(hass: HomeAssistant)
     assert consumers["device_low"]["granted"] is False
     assert consumers["device_low"]["reason"] == "preempted"
     assert consumers["device_low"]["preempted_by"] == "Device High"
+    assert consumers["device_high"]["flexibility"] == "preemptible"
+    assert consumers["device_high"]["power_w"] == 1000.0
+    assert consumers["device_low"]["power_w"] == 1000.0
     assert plan["granted_w"] == 1000.0
     assert coordinator.granted_count == 1
 
@@ -430,3 +435,5 @@ async def test_coordinator_plan_fallback_metadata(hass: HomeAssistant) -> None:
     consumer = coordinator.plan_attributes["consumers"][0]
     assert consumer["name"] == "device_1"
     assert consumer["priority"] == 50
+    assert consumer["flexibility"] == "preemptible"
+    assert consumer["power_w"] == 0.0

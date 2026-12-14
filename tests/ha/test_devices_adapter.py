@@ -336,6 +336,7 @@ async def test_prepare_and_active_power_measured_power(hass: HomeAssistant) -> N
     demand = module.declare(now)[0]
     assert demand.power_w == 750.5
     assert demand.active is True
+    assert module.plan_metadata()["device_1"]["power_w"] == 750.5
 
     hass.states.async_set("sensor.device_1_power", "unavailable")
     module.prepare(now + timedelta(seconds=1))
@@ -418,6 +419,7 @@ async def test_declare_variants_and_offpeak(hass: HomeAssistant) -> None:
     assert demand.flexibility is Flexibility.FORCED
     assert demand.wants_power is True
     assert module.get_demand("device_1") == demand
+    assert module.plan_metadata()["device_1"]["flexibility"] == "forced"
 
     module._states["device_1"] = DeviceState(
         is_on=True,
@@ -443,6 +445,7 @@ async def test_declare_variants_and_offpeak(hass: HomeAssistant) -> None:
     grace_demand = module.declare(NOW)[0]
     assert grace_demand.flexibility is Flexibility.PROTECTED
     assert grace_demand.wants_power is True
+    assert module.plan_metadata()["device_1"]["flexibility"] == "protected"
 
     # Quota reached -> off-peak no longer forces.
     module._states["device_1"] = DeviceState(
@@ -641,7 +644,14 @@ async def test_config_mutations_and_metadata(hass: HomeAssistant) -> None:
         module.update_device("device_1", {"priority": 0})
 
     assert module.list_devices() == [{"key": "device_1", **serialize_device(updated)}]
-    assert module.plan_metadata() == {"device_1": {"name": "Device 2", "priority": 10}}
+    assert module.plan_metadata() == {
+        "device_1": {
+            "name": "Device 2",
+            "priority": 10,
+            "flexibility": "preemptible",
+            "power_w": 1200.0,
+        }
+    }
     assert module.get_settings("device_1") == updated
     assert module.get_settings("missing") is None
 

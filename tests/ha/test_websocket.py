@@ -142,6 +142,8 @@ async def test_admin_flow_configuration_and_plan(
         response = await _call(ws, {"type": "housemind/plan/get"})
         assert response["result"]["consumers"][0]["name"] == "Device Renamed"
         assert response["result"]["consumers"][0]["priority"] == 5
+        assert response["result"]["consumers"][0]["flexibility"] == "preemptible"
+        assert response["result"]["consumers"][0]["power_w"] == 1000.0
 
         response = await _call(ws, {"type": "housemind/devices/remove", "key": key})
         assert response["success"] is True

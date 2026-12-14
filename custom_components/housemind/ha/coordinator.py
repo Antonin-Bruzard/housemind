@@ -17,7 +17,7 @@ from homeassistant.util import dt as dt_util
 from ..const import DOMAIN
 from ..core.allocator import Arbiter
 from ..core.budget import MAX_TOTAL_POWER_W, Budget, EnergyReadings, compute_budget
-from ..core.contract import ConsumerModule, Grant
+from ..core.contract import ConsumerModule, Flexibility, Grant
 from ..core.validation import validate_number
 from ..modules.devices.adapters.config import serialize_device
 from ..modules.devices.adapters.module import DevicesModule
@@ -141,12 +141,26 @@ class HousemindCoordinator(DataUpdateCoordinator[CycleResult]):
                 name = str(name_value) if isinstance(name_value, str) else grant.key
                 priority_value = meta.get("priority", 50)
                 priority = priority_value if isinstance(priority_value, int) else 50
+                flexibility_value = meta.get("flexibility", Flexibility.PREEMPTIBLE.value)
+                flexibility = (
+                    flexibility_value
+                    if isinstance(flexibility_value, str)
+                    and flexibility_value in {item.value for item in Flexibility}
+                    else Flexibility.PREEMPTIBLE.value
+                )
+                power_value = meta.get("power_w", 0.0)
+                if isinstance(power_value, bool) or not isinstance(power_value, (int, float)):
+                    power_w = 0.0
+                else:
+                    power_w = round(float(power_value), 1)
                 raw_consumers.append(
                     {
                         "module": module.module_id,
                         "key": grant.key,
                         "name": name,
                         "priority": priority,
+                        "flexibility": flexibility,
+                        "power_w": power_w,
                         "granted": bool(grant.granted),
                         "reason": grant.reason.value,
                         "reserved_w": round(float(grant.reserved_w), 1) if grant.granted else 0.0,
@@ -170,6 +184,8 @@ class HousemindCoordinator(DataUpdateCoordinator[CycleResult]):
                     "key": consumer["key"],
                     "name": consumer["name"],
                     "priority": consumer["priority"],
+                    "flexibility": consumer["flexibility"],
+                    "power_w": consumer["power_w"],
                     "granted": consumer["granted"],
                     "reason": consumer["reason"],
                     "reserved_w": consumer["reserved_w"],

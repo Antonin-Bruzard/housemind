@@ -187,11 +187,23 @@ class DevicesModule:
             self._storage.async_delay_save_state()
 
     def plan_metadata(self) -> dict[str, dict[str, object]]:
-        """Expose name and priority for the published plan."""
-        return {
-            key: {"name": settings.name, "priority": settings.config.priority}
-            for key, settings in self._devices.items()
-        }
+        """Expose name, priority, demand flexibility and requested power for the plan."""
+        metadata: dict[str, dict[str, object]] = {}
+        for key, settings in self._devices.items():
+            demand = self._demands.get(key)
+            if demand is not None:
+                flexibility = demand.flexibility.value
+                power_w = float(demand.power_w)
+            else:
+                flexibility = settings.config.base_flexibility.value
+                power_w = float(settings.config.power_w)
+            metadata[key] = {
+                "name": settings.name,
+                "priority": settings.config.priority,
+                "flexibility": flexibility,
+                "power_w": power_w,
+            }
+        return metadata
 
     def device_keys(self) -> list[str]:
         return list(self._devices)
