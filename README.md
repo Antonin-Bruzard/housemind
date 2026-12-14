@@ -1,14 +1,38 @@
 # House Mind
 
-Intégration Home Assistant qui gère l'énergie de la maison (budget solaire, réseau, batterie) et le chauffage ou la climatisation par pièce, avec un arbitre commun qui partage la puissance disponible selon des priorités.
+Home Assistant integration that manages household energy (solar budget, grid, battery) and room heating or cooling, with a shared arbiter that allocates available power by priority.
 
-**Statut : en conception.** Aucun code n'est publié ; les grilles `ARCHITECTURE.md` et `SECURITY.md` sont en cours de validation.
+**Status: under development.** The integration is a skeleton; no release has been published yet. See [`CHANGELOG.md`](CHANGELOG.md) for what is in progress and [`ARCHITECTURE.md`](ARCHITECTURE.md) / [`SECURITY.md`](SECURITY.md) (in French) for the design and security rules.
+
+## Overview
+
+House Mind is built around a single arbiter and consumer modules:
+
+- modules declare a `Demand` per consumer every cycle;
+- the arbiter returns a `Grant` per consumer;
+- the module/arbiter contract in `custom_components/housemind/core/contract.py` is frozen from lot 0.
+
+The integration has a single config entry without parameters. Settings will live in the House Mind panel in a later lot.
+
+## Development
+
+```sh
+python3.13 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/pytest --cov=custom_components/housemind --cov-fail-under=95
+.venv/bin/ruff check .
+.venv/bin/mypy
+```
 
 ## Provenance
 
-House Mind reprend et fusionne, sans historique de fork, du code de deux projets sous licence MIT :
+House Mind merges code from two MIT-licensed projects, without fork history:
 
-- [RoomMind](https://github.com/snazzybean/roommind) (SnazzyBean) pour le chauffage et la climatisation par pièce ;
-- [Energy Priority](https://github.com/guillian77/ha-energy-priority) (guillian77) pour la répartition du surplus solaire entre appareils.
+- [RoomMind](https://github.com/snazzybean/roommind) (SnazzyBean) for per-room heating and cooling;
+- [Energy Priority](https://github.com/guillian77/ha-energy-priority) (guillian77) for solar surplus allocation between devices.
 
-Les mentions de copyright des deux auteurs figurent dans [`LICENSE`](LICENSE).
+Copyright notices of both authors are kept in [`LICENSE`](LICENSE). Details per folder are in [`PROVENANCE.md`](PROVENANCE.md).
+
+## Français
+
+Voir [`README.fr.md`](README.fr.md).

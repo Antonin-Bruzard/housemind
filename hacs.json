@@ -1,0 +1,7 @@
+{
+  "name": "House Mind",
+  "homeassistant": "2026.5.0",
+  "render_readme": true,
+  "zip_release": true,
+  "filename": "housemind.zip"
+}
