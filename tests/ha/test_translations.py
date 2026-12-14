@@ -47,3 +47,21 @@ def test_every_reason_code_is_translated() -> None:
         key = f"reason_{reason.value}"
         assert key in en["common"]
         assert key in fr["common"]
+        assert reason.value in en["entity"]["sensor"]["decision"]["state"]
+        assert reason.value in fr["entity"]["sensor"]["decision"]["state"]
+
+
+def test_entity_translations_cover_every_entity_and_option() -> None:
+    en = _load(TRANSLATIONS / "en.json")
+    fr = _load(TRANSLATIONS / "fr.json")
+    for suffix in ("available_power", "base_load", "grid_import", "plan"):
+        assert en["entity"]["sensor"][suffix]["name"]
+        assert fr["entity"]["sensor"][suffix]["name"]
+    for suffix in ("granted_power", "runtime_today", "decision"):
+        assert en["entity"]["sensor"][suffix]["name"]
+        assert fr["entity"]["sensor"][suffix]["name"]
+    assert en["entity"]["select"]["force"]["name"]
+    assert fr["entity"]["select"]["force"]["name"]
+    for option in ("auto", "on", "off"):
+        assert en["entity"]["select"]["force"]["state"][option]
+        assert fr["entity"]["select"]["force"]["state"][option]

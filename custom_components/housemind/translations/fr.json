@@ -21,5 +21,52 @@
     "reason_grid_limit": "Limite réseau atteinte",
     "reason_stale_demand": "Demande trop ancienne",
     "reason_invalid_demand": "Demande invalide"
+  },
+  "entity": {
+    "sensor": {
+      "available_power": {
+        "name": "Puissance disponible"
+      },
+      "base_load": {
+        "name": "Charge de base"
+      },
+      "grid_import": {
+        "name": "Import réseau"
+      },
+      "plan": {
+        "name": "Plan énergie"
+      },
+      "granted_power": {
+        "name": "Puissance accordée"
+      },
+      "runtime_today": {
+        "name": "Marche aujourd'hui"
+      },
+      "decision": {
+        "name": "Décision",
+        "state": {
+          "ok": "Accordé",
+          "no_demand": "Aucune demande",
+          "insufficient_power": "Puissance insuffisante",
+          "min_on": "Durée minimale de marche non écoulée",
+          "min_off": "Durée minimale d'arrêt non écoulée",
+          "preempted": "Coupé par un consommateur plus prioritaire",
+          "sensors_unavailable": "Capteurs indisponibles",
+          "grid_limit": "Limite réseau atteinte",
+          "stale_demand": "Demande trop ancienne",
+          "invalid_demand": "Demande invalide"
+        }
+      }
+    },
+    "select": {
+      "force": {
+        "name": "Mode forçage",
+        "state": {
+          "auto": "Auto",
+          "on": "Marche",
+          "off": "Arrêt"
+        }
+      }
+    }
   }
 }

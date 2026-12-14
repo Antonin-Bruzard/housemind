@@ -21,5 +21,52 @@
     "reason_grid_limit": "Grid limit reached",
     "reason_stale_demand": "Demand is too old",
     "reason_invalid_demand": "Invalid demand"
+  },
+  "entity": {
+    "sensor": {
+      "available_power": {
+        "name": "Available power"
+      },
+      "base_load": {
+        "name": "Base load"
+      },
+      "grid_import": {
+        "name": "Grid import"
+      },
+      "plan": {
+        "name": "Energy plan"
+      },
+      "granted_power": {
+        "name": "Granted power"
+      },
+      "runtime_today": {
+        "name": "Runtime today"
+      },
+      "decision": {
+        "name": "Decision",
+        "state": {
+          "ok": "Granted",
+          "no_demand": "No demand",
+          "insufficient_power": "Insufficient power",
+          "min_on": "Minimum run time not elapsed",
+          "min_off": "Minimum off time not elapsed",
+          "preempted": "Preempted by a higher-priority consumer",
+          "sensors_unavailable": "Sensors unavailable",
+          "grid_limit": "Grid limit reached",
+          "stale_demand": "Demand is too old",
+          "invalid_demand": "Invalid demand"
+        }
+      }
+    },
+    "select": {
+      "force": {
+        "name": "Force mode",
+        "state": {
+          "auto": "Auto",
+          "on": "On",
+          "off": "Off"
+        }
+      }
+    }
   }
 }
