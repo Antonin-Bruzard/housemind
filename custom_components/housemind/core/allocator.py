@@ -35,6 +35,7 @@ class _ConsumerState:
     stopped_since: datetime | None = None
     active_since: datetime | None = None
     was_active: bool = False
+    min_off_s: int = 0
 
 
 def _validate_budget(budget: Budget) -> None:
@@ -130,6 +131,7 @@ class Arbiter:
                     continue
                 ident = (entry.module, entry.key)
                 state = self._states.setdefault(ident, _ConsumerState())
+                state.min_off_s = entry.min_off_s
                 if max_age is None:
                     decisions[ident] = Grant(entry.key, False, Reason.INVALID_DEMAND)
                     continue
@@ -202,15 +204,26 @@ class Arbiter:
                 )
             results[module_id] = grants
 
-        for ident, state in self._states.items():
+        for ident in list(self._states):
             if ident in seen:
                 continue
+            state = self._states[ident]
             if state.granted:
                 state.stopped_since = current
             state.granted = False
             state.granted_since = None
             state.was_active = False
             state.active_since = None
+            if (
+                state.stopped_since is None
+                or (current - state.stopped_since).total_seconds() >= state.min_off_s
+            ):
+                del self._states[ident]
+
+        registered_ids = {module.module_id for module, _entries, _max_age in collected}
+        for module_id in list(self._last_demands):
+            if module_id not in registered_ids:
+                del self._last_demands[module_id]
 
         for module, _entries, _max_age in collected:
             self._apply(module, results[module.module_id], current)
@@ -232,7 +245,7 @@ class Arbiter:
         used = 0.0
         for demand in forced:
             ident = (demand.module, demand.key)
-            if self._grid_exceeded(budget, used + demand.power_w):
+            if self._invalid_grid_exceeded(budget, used + demand.power_w):
                 decisions[ident] = Grant(demand.key, False, Reason.GRID_LIMIT)
                 continue
             decisions[ident] = Grant(demand.key, True, Reason.OK, demand.power_w)
@@ -460,6 +473,12 @@ class Arbiter:
                 active_granted_total += demand.power_w
             else:
                 add_nonactive(demand)
+
+    def _invalid_grid_exceeded(self, budget: Budget, projected_used: float) -> bool:
+        if budget.grid_max_w is None:
+            return False
+        estimate = max(0.0, budget.base_load_w + projected_used)
+        return estimate > budget.grid_max_w + _EPSILON
 
     def _grid_exceeded(self, budget: Budget, projected_used: float) -> bool:
         if budget.grid_max_w is None:

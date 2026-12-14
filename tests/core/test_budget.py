@@ -171,6 +171,7 @@ def test_a14_measured_grid_budget_and_appoint() -> None:
         EnergyConfig(
             mode=EnergyMode.GRID,
             margin_w=100.0,
+            battery_use_cap=True,
             discharge_cap_w=1000.0,
             soc_min=20.0,
         ),
@@ -217,6 +218,7 @@ def test_a14_measured_grid_rest_battery_offers_full_cap() -> None:
         EnergyConfig(
             mode=EnergyMode.GRID,
             margin_w=0.0,
+            battery_use_cap=True,
             discharge_cap_w=1200.0,
         ),
         make_readings(
@@ -231,6 +233,62 @@ def test_a14_measured_grid_rest_battery_offers_full_cap() -> None:
     )
     assert budget.battery_discharge_w == 1200.0
     assert budget.available_w == 1200.0
+
+
+def test_a14_measured_grid_without_use_cap_does_not_add_appoint() -> None:
+    budget = compute_budget(
+        EnergyConfig(
+            mode=EnergyMode.GRID,
+            margin_w=100.0,
+            discharge_cap_w=5000.0,
+        ),
+        make_readings(
+            solar_w=1000.0,
+            load_w=2000.0,
+            grid_w=500.0,
+            battery_w=0.0,
+            battery_soc=80.0,
+        ),
+        active_power_w=0.0,
+        now=NOW,
+    )
+    assert budget.valid is True
+    assert budget.battery_discharge_w == 0.0
+    assert budget.available_w == -600.0
+
+
+def test_a14_measured_grid_with_use_cap_adds_appoint() -> None:
+    budget = compute_budget(
+        EnergyConfig(
+            mode=EnergyMode.GRID,
+            margin_w=100.0,
+            battery_use_cap=True,
+            discharge_cap_w=5000.0,
+        ),
+        make_readings(
+            solar_w=1000.0,
+            load_w=2000.0,
+            grid_w=500.0,
+            battery_w=0.0,
+            battery_soc=80.0,
+        ),
+        active_power_w=0.0,
+        now=NOW,
+    )
+    assert budget.valid is True
+    assert budget.battery_discharge_w == 5000.0
+    assert budget.available_w == 4400.0
+
+
+def test_a19_invalid_budget_keeps_valid_measured_load() -> None:
+    budget = compute_budget(
+        EnergyConfig(grid_max_w=4000.0),
+        make_readings(solar_w=None, load_w=2500.0),
+        active_power_w=0.0,
+        now=NOW,
+    )
+    assert budget.valid is False
+    assert budget.base_load_w == 2500.0
 
 
 def test_a19_missing_or_invalid_solar_makes_budget_invalid() -> None:
@@ -303,6 +361,7 @@ def test_budget_carries_grid_max_and_fail_safe() -> None:
         {"soc_min": -1.0},
         {"soc_min": 101.0},
         {"allow_discharge": 1},
+        {"battery_use_cap": 1},
         {"discharge_cap_w": -1.0},
         {"discharge_cap_w": math.inf},
         {"charge_deadband_w": -1.0},

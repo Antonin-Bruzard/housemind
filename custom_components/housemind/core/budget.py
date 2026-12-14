@@ -35,6 +35,7 @@ class EnergyConfig:
     margin_w: float = 100.0
     soc_min: float = 20.0
     allow_discharge: bool = True
+    battery_use_cap: bool = False
     discharge_cap_w: float = 5000.0
     charge_deadband_w: float = 50.0
     grid_max_w: float | None = None
@@ -81,6 +82,7 @@ def _validate_config(config: EnergyConfig) -> None:
     validate_number(config.margin_w, minimum=0.0, maximum=MAX_POWER_W, name="margin_w")
     validate_number(config.soc_min, minimum=0.0, maximum=100.0, name="soc_min")
     validate_bool(config.allow_discharge, name="allow_discharge")
+    validate_bool(config.battery_use_cap, name="battery_use_cap")
     validate_number(
         config.discharge_cap_w,
         minimum=0.0,
@@ -149,10 +151,10 @@ def _optional_reading(
         return None
 
 
-def _invalid_budget(config: EnergyConfig) -> Budget:
+def _invalid_budget(config: EnergyConfig, base_load_w: float = 0.0) -> Budget:
     return Budget(
         available_w=0.0,
-        base_load_w=0.0,
+        base_load_w=base_load_w,
         valid=False,
         reason=Reason.SENSORS_UNAVAILABLE,
         grid_import_w=0.0,
@@ -187,6 +189,9 @@ def compute_budget(
         name="active_power_w",
     )
 
+    solar_w: float | None = None
+    load_w: float | None = None
+    grid_w: float | None = None
     try:
         solar_w = _required_reading(
             readings.solar_w,
@@ -197,6 +202,9 @@ def compute_budget(
             maximum=MAX_POWER_W,
             max_age_s=config.max_age_s,
         )
+    except ValidationError:
+        pass
+    try:
         load_w = _required_reading(
             readings.load_w,
             readings.load_at,
@@ -206,8 +214,10 @@ def compute_budget(
             maximum=MAX_POWER_W,
             max_age_s=config.max_age_s,
         )
-        grid_w: float | None = None
-        if config.mode is EnergyMode.GRID:
+    except ValidationError:
+        pass
+    if config.mode is EnergyMode.GRID:
+        try:
             grid_w = _required_reading(
                 readings.grid_w,
                 readings.grid_at,
@@ -217,8 +227,10 @@ def compute_budget(
                 maximum=MAX_POWER_W,
                 max_age_s=config.max_age_s,
             )
-    except ValidationError:
-        return _invalid_budget(config)
+        except ValidationError:
+            pass
+    if solar_w is None or load_w is None or (config.mode is EnergyMode.GRID and grid_w is None):
+        return _invalid_budget(config, base_load_w=load_w if load_w is not None else 0.0)
 
     battery_w = _optional_reading(
         readings.battery_w,
@@ -251,7 +263,8 @@ def compute_budget(
         if signed_discharge_w >= -config.charge_deadband_w:
             positive_discharge_w = max(0.0, signed_discharge_w)
             measured_discharge_w = min(config.discharge_cap_w, positive_discharge_w)
-            battery_appoint_w = max(0.0, config.discharge_cap_w - positive_discharge_w)
+            if config.battery_use_cap:
+                battery_appoint_w = max(0.0, config.discharge_cap_w - positive_discharge_w)
 
     base_load_w = max(0.0, load_w - active_power)
 

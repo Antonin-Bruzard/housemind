@@ -1365,3 +1365,122 @@ def test_a14_a15_budget_and_allocator_count_active_once() -> None:
     assert grants["active"].granted is True
     assert grants["fits"].granted is True
     assert grants["overflow"].granted is False
+
+
+def test_state_and_last_demands_are_bounded_for_disappeared_consumers() -> None:
+    arbiter = started_arbiter()
+    module = FakeModule(
+        "fake",
+        [
+            make_demand(
+                f"key_{index}",
+                power_w=10.0,
+                min_on_s=0,
+                min_off_s=30,
+                declared_at=NOW,
+            )
+            for index in range(500)
+        ],
+    )
+    arbiter.run_cycle([module], NOW, make_budget(10000.0))
+    assert len(arbiter._states) == 500
+
+    t1 = NOW + timedelta(seconds=10)
+    module.demands = []
+    arbiter.run_cycle([module], t1, make_budget(10000.0))
+    assert len(arbiter._states) == 500
+
+    t2 = NOW + timedelta(seconds=41)
+    arbiter.run_cycle([module], t2, make_budget(10000.0))
+    assert len(arbiter._states) == 0
+
+    arbiter.run_cycle([], t2 + timedelta(seconds=10), make_budget(10000.0))
+    assert arbiter._last_demands == {}
+
+
+def test_invalid_budget_forced_uses_measured_load_for_grid_max() -> None:
+    arbiter = started_arbiter()
+    module = FakeModule(
+        "fake",
+        [
+            make_demand(
+                "forced",
+                power_w=2000.0,
+                flexibility=Flexibility.FORCED,
+                declared_at=NOW,
+            )
+        ],
+    )
+    invalid = make_budget(
+        available_w=0.0,
+        base_load_w=2500.0,
+        valid=False,
+        reason=Reason.SENSORS_UNAVAILABLE,
+        grid_max_w=4000.0,
+    )
+    grant = arbiter.run_cycle([module], NOW, invalid)["fake"][0]
+    assert grant.granted is False
+    assert grant.reason is Reason.GRID_LIMIT
+
+
+def test_invalid_budget_forced_without_load_uses_reservations_sum() -> None:
+    arbiter = started_arbiter()
+    module = FakeModule(
+        "fake",
+        [
+            make_demand(
+                "first",
+                priority=1,
+                power_w=2500.0,
+                flexibility=Flexibility.FORCED,
+                declared_at=NOW,
+            ),
+            make_demand(
+                "second",
+                priority=2,
+                power_w=2500.0,
+                flexibility=Flexibility.FORCED,
+                declared_at=NOW,
+            ),
+        ],
+    )
+    invalid = make_budget(
+        available_w=0.0,
+        base_load_w=0.0,
+        valid=False,
+        reason=Reason.SENSORS_UNAVAILABLE,
+        grid_max_w=4000.0,
+    )
+    grants = grants_by_key(arbiter.run_cycle([module], NOW, invalid)["fake"])
+    assert grants["first"].granted is True
+    assert grants["second"].granted is False
+    assert grants["second"].reason is Reason.GRID_LIMIT
+
+
+def test_invalid_budget_forced_from_compute_budget_uses_measured_load() -> None:
+    arbiter = started_arbiter()
+    module = FakeModule(
+        "fake",
+        [
+            make_demand(
+                "forced",
+                power_w=2000.0,
+                flexibility=Flexibility.FORCED,
+                declared_at=NOW,
+            )
+        ],
+    )
+    budget = compute_budget(
+        EnergyConfig(grid_max_w=4000.0),
+        EnergyReadings(
+            solar_w=None,
+            load_w=2500.0,
+            load_at=NOW,
+        ),
+        active_power_w=0.0,
+        now=NOW,
+    )
+    grant = arbiter.run_cycle([module], NOW, budget)["fake"][0]
+    assert budget.valid is False
+    assert grant.granted is False
+    assert grant.reason is Reason.GRID_LIMIT
