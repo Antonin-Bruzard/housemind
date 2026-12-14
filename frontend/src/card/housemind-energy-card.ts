@@ -7,7 +7,7 @@ import {
   freshnessSeconds,
   isFiniteNumber,
 } from "./format";
-import { getLocale, resolveLanguage, type Locale } from "../locales";
+import { getLocale, resolveLanguage, resolveLocaleTag, type Locale } from "../locales";
 import { reasonColorClass } from "./reasons";
 import type {
   CardConfig,
@@ -19,9 +19,9 @@ import type {
 } from "../types";
 
 const DEFAULT_ENTITY = "sensor.housemind_energy_plan";
-const NARROW_BREAKPOINT = 360;
+const NARROW_BREAKPOINT = 380;
 const NARROW_CONSUMER_LIMIT = 3;
-const RAIL_COLORS = ["#f97316", "#8b5cf6", "#0ea5e9", "#10b981", "#eab308", "#ec4899"];
+const FRESHNESS_INTERVAL_MS = 5000;
 
 interface CleanConsumer {
   name: string;
@@ -29,6 +29,8 @@ interface CleanConsumer {
   granted: boolean;
   reason: string;
   reservedW: number;
+  powerW: number | null;
+  flexibility: string;
   preemptedBy: string | null;
 }
 
@@ -42,6 +44,8 @@ function cleanConsumers(raw: unknown): CleanConsumer[] {
       granted: entry.granted === true,
       reason: typeof entry.reason === "string" ? entry.reason : "",
       reservedW: isFiniteNumber(entry.reserved_w) ? entry.reserved_w : 0,
+      powerW: isFiniteNumber(entry.power_w) ? entry.power_w : null,
+      flexibility: typeof entry.flexibility === "string" ? entry.flexibility : "",
       preemptedBy:
         typeof entry.preempted_by === "string" && entry.preempted_by.length > 0
           ? entry.preempted_by
@@ -52,6 +56,11 @@ function cleanConsumers(raw: unknown): CleanConsumer[] {
 function reasonLabel(t: Locale, reason: string): string {
   const map = t.card.reason as Record<string, string>;
   return map[reason] ?? t.card.unknown_reason;
+}
+
+function consumerPower(consumer: CleanConsumer): number {
+  if (consumer.granted) return consumer.reservedW;
+  return consumer.powerW ?? 0;
 }
 
 export class HousemindEnergyCard extends LitElement {
@@ -70,6 +79,15 @@ export class HousemindEnergyCard extends LitElement {
       --hm-danger: #e5484d;
       --hm-warn: #f59e0b;
       --hm-ok: #22c55e;
+      --hm-rail-a: #f97316;
+      --hm-rail-b: #8b5cf6;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :host {
+        --hm-rail-a: #fb923c;
+        --hm-rail-b: #a78bfa;
+      }
     }
 
     ha-card {
@@ -189,6 +207,14 @@ export class HousemindEnergyCard extends LitElement {
       transition: width 0.3s ease;
     }
 
+    .rail-segment.rail-a {
+      background: var(--hm-rail-a);
+    }
+
+    .rail-segment.rail-b {
+      background: var(--hm-rail-b);
+    }
+
     .rail-free {
       border-radius: 6px;
       border: 1px dashed var(--divider-color, rgba(127, 127, 127, 0.45));
@@ -246,6 +272,10 @@ export class HousemindEnergyCard extends LitElement {
 
     .source-dot.load {
       background: var(--primary-color, #6366f1);
+    }
+
+    .source-dot.available {
+      background: var(--hm-ok);
     }
 
     .source-dot.unavailable {
@@ -312,10 +342,6 @@ export class HousemindEnergyCard extends LitElement {
       text-align: right;
     }
 
-    .narrow .consumer-power {
-      display: none;
-    }
-
     .reason-chip {
       font-size: 11px;
       font-weight: 600;
@@ -349,6 +375,11 @@ export class HousemindEnergyCard extends LitElement {
       color: var(--secondary-text-color);
     }
 
+    .reason-chip.forced {
+      background: rgba(249, 115, 22, 0.18);
+      color: #ea580c;
+    }
+
     .more-button {
       align-self: flex-start;
       margin-top: 2px;
@@ -357,7 +388,7 @@ export class HousemindEnergyCard extends LitElement {
       padding: 4px 2px;
       font-size: 13px;
       font-weight: 600;
-      color: var(--primary-color, #2563eb);
+      color: var(--primary-color, var(--accent-color, #2563eb));
       cursor: pointer;
     }
 
@@ -424,7 +455,7 @@ export class HousemindEnergyCard extends LitElement {
     }
 
     .source-row-value {
-      color: var(--primary-text-color);
+      color: var(--secondary-text-color);
       font-weight: 600;
       white-space: nowrap;
     }
@@ -440,6 +471,7 @@ export class HousemindEnergyCard extends LitElement {
 
   private config: CardConfig = {};
   private observer?: ResizeObserver;
+  private freshnessTimer?: number;
 
   static getStubConfig(): CardConfig {
     return { entity: DEFAULT_ENTITY };
@@ -462,22 +494,31 @@ export class HousemindEnergyCard extends LitElement {
     if (typeof ResizeObserver !== "undefined") {
       this.observer = new ResizeObserver((entries) => {
         const width = entries[0]?.contentRect.width ?? 0;
-        this.narrow = width > 0 && width < NARROW_BREAKPOINT;
+        this.narrow = width > 0 && width <= NARROW_BREAKPOINT;
       });
       this.observer.observe(this);
     }
+    this.freshnessTimer = window.setInterval(() => {
+      this.requestUpdate();
+    }, FRESHNESS_INTERVAL_MS);
   }
 
   override disconnectedCallback(): void {
     this.observer?.disconnect();
     this.observer = undefined;
+    if (this.freshnessTimer !== undefined) {
+      window.clearInterval(this.freshnessTimer);
+      this.freshnessTimer = undefined;
+    }
     super.disconnectedCallback();
   }
 
   override render(): TemplateResult {
-    const lang = this.hass?.locale ?? this.hass?.language;
-    const t = getLocale(lang);
-    const intlLocale = resolveLanguage(lang) === "fr" ? "fr-FR" : "en-US";
+    const locale = this.hass?.locale;
+    const fallbackLanguage = this.hass?.language;
+    const t = getLocale(locale, fallbackLanguage);
+    const language = resolveLanguage(locale, fallbackLanguage);
+    const intlLocale = resolveLocaleTag(locale, fallbackLanguage);
     const entityId = this.config.entity || DEFAULT_ENTITY;
     const entity = this.hass?.states?.[entityId];
 
@@ -493,7 +534,7 @@ export class HousemindEnergyCard extends LitElement {
     const attrs = (entity.attributes ?? {}) as EnergyPlanAttributes;
     const consumers = cleanConsumers(attrs.consumers);
     return attrs.budget_valid === false
-      ? this.renderSensorsUnavailable(attrs, consumers, t, intlLocale)
+      ? this.renderSensorsUnavailable(attrs, consumers, t, intlLocale, language)
       : this.renderNominal(attrs, consumers, t, intlLocale, entity.last_updated);
   }
 
@@ -545,7 +586,11 @@ export class HousemindEnergyCard extends LitElement {
         <span class="source-dot ${code} ${isUnavailable ? "unavailable" : ""}"></span>
         <span>${label}</span>
         <span class="source-value"
-          >${isUnavailable ? t.card.unavailable : formatKilowatts(sourcesValue(sources, code), intlLocale)}</span
+          >${
+            isUnavailable
+              ? t.card.unavailable
+              : formatKilowatts(sourcesValue(sources, code), intlLocale)
+          }</span
         >
       </div>`;
     });
@@ -555,7 +600,9 @@ export class HousemindEnergyCard extends LitElement {
     const hiddenCount = consumers.length - visibleConsumers.length;
 
     const consumerRows = visibleConsumers.map((consumer) => {
-      const color = reasonColorClass(consumer.reason);
+      const forced = consumer.granted && consumer.flexibility === "forced";
+      const chipLabel = forced ? t.card.flexibility.forced : reasonLabel(t, consumer.reason);
+      const color = forced ? "forced" : reasonColorClass(consumer.reason);
       return html`<div class="consumer ${consumer.granted ? "granted" : ""}">
         <span class="priority">${consumer.priority}</span>
         <span class="consumer-name">${consumer.name}</span>
@@ -563,25 +610,28 @@ export class HousemindEnergyCard extends LitElement {
           this.narrow
             ? nothing
             : html`<span class="consumer-power"
-                >${formatWatts(consumer.reservedW, intlLocale)}</span
+                >${formatWatts(consumerPower(consumer), intlLocale)}</span
               >`
         }
-        <span class="reason-chip ${color}">${reasonLabel(t, consumer.reason)}</span>
+        <span class="reason-chip ${color}">${chipLabel}</span>
       </div>`;
     });
 
     const banners = consumers
       .filter((consumer) => consumer.preemptedBy !== null)
-      .map(
-        (consumer) =>
-          html`<div class="banner">
-            ${fillTemplate(t.card.preemption_banner, {
-              preempter: consumer.preemptedBy ?? "",
-              consumer: consumer.name,
-              power: formatWatts(consumer.reservedW, intlLocale),
-            })}
-          </div>`,
-      );
+      .map((consumer) => {
+        const base = fillTemplate(t.card.preemption_banner, {
+          preempter: consumer.preemptedBy ?? "",
+          consumer: consumer.name,
+        });
+        const freed = consumer.powerW !== null && consumer.powerW > 0;
+        const suffix = freed
+          ? fillTemplate(t.card.preemption_power_suffix, {
+              power: formatWatts(consumer.powerW, intlLocale),
+            })
+          : "";
+        return html`<div class="banner">${base}${suffix}</div>`;
+      });
 
     return this.renderShell(html`
       <div class="${this.narrow ? "narrow" : ""}">
@@ -607,8 +657,8 @@ export class HousemindEnergyCard extends LitElement {
           ${grantedConsumers.map(
             (consumer, index) =>
               html`<span
-                class="rail-segment"
-                style="width:${Math.min(100, (consumer.reservedW / scale) * 100)}%;background:${RAIL_COLORS[index % RAIL_COLORS.length]}"
+                class="rail-segment ${index % 2 === 0 ? "rail-a" : "rail-b"}"
+                style="width:${Math.min(100, (consumer.reservedW / scale) * 100)}%"
               ></span>`,
           )}
           ${
@@ -647,6 +697,7 @@ export class HousemindEnergyCard extends LitElement {
     _consumers: CleanConsumer[],
     t: Locale,
     intlLocale: string,
+    language: string,
   ): TemplateResult {
     const title = this.config.title ?? t.card.title;
     const sources: EnergySources =
@@ -662,12 +713,27 @@ export class HousemindEnergyCard extends LitElement {
       const value = sourceValueLabel(code, sources, intlLocale, isUnavailable, t);
       return html`<div class="source-row ${isUnavailable ? "unavailable" : ""}">
         <span class="source-row-label">
-          <span class="source-dot ${code} ${isUnavailable ? "unavailable" : ""}"></span>
+          <span class="source-dot ${isUnavailable ? "unavailable" : "available"}"></span>
           <span>${t.card.sources[code]}</span>
         </span>
         <span class="source-row-value">${value}</span>
       </div>`;
     });
+
+    const unavailableCodes = sourceCodes.filter((code) => unavailable.has(code));
+    const sensorLabels = t.card.sensor_labels as Record<string, string>;
+    const labels = unavailableCodes
+      .map((code) => sensorLabels[code])
+      .filter((label): label is string => Boolean(label));
+    let body = fillTemplate(t.card.suspended_body, { delay });
+    if (labels.length > 0) {
+      const joined = labels.join(language === "fr" ? " et " : " and ");
+      const sentence = fillTemplate(
+        labels.length === 1 ? t.card.suspended_sensor_one : t.card.suspended_sensor_many,
+        { sources: joined },
+      );
+      body = `${sentence} ${fillTemplate(t.card.suspended_safety, { delay })}`;
+    }
 
     return this.renderShell(html`
       <div class="${this.narrow ? "narrow" : ""}">
@@ -677,7 +743,7 @@ export class HousemindEnergyCard extends LitElement {
         </div>
         <div class="alert">
           <div class="alert-title">${t.card.suspended_title}</div>
-          <div class="alert-body">${fillTemplate(t.card.suspended_body, { delay })}</div>
+          <div class="alert-body">${body}</div>
         </div>
         <div class="source-rows">${rows}</div>
       </div>

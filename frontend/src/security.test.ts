@@ -24,6 +24,11 @@ describe("display safety (S8)", () => {
       "outer" + "HTML",
       "insertAdjacent" + "HTML",
       "unsafe" + "HTML",
+      "unsafe" + "SVG",
+      "unsafe" + "Static",
+      "new " + "Function",
+      "document." + "write",
+      "set" + "Attribute",
       "ev" + "al(",
     ];
     const violations: string[] = [];

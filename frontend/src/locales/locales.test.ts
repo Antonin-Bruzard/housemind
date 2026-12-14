@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { en } from "./en";
 import { fr } from "./fr";
-import { getLocale, resolveLanguage } from "./index";
+import { getLocale, resolveLanguage, resolveLocaleTag } from "./index";
 
 function flatten(data: Record<string, unknown>, prefix = ""): Record<string, string> {
   const result: Record<string, string> = {};
@@ -65,7 +65,13 @@ describe("frontend locales", () => {
     expect(resolveLanguage("fr-FR")).toBe("fr");
     expect(resolveLanguage("en-GB")).toBe("en");
     expect(resolveLanguage(undefined)).toBe("en");
+    expect(resolveLanguage({ language: "fr", number_format: "comma_decimal" })).toBe("fr");
+    expect(resolveLanguage(42)).toBe("en");
+    expect(resolveLanguage(undefined, "fr")).toBe("fr");
+    expect(resolveLocaleTag({ language: "fr" }, "en")).toBe("fr");
+    expect(resolveLocaleTag("en-GB", "fr")).toBe("en-GB");
     expect(getLocale("fr")).toBe(fr);
-    expect(getLocale("de")).toBe(en);
+    expect(getLocale({ language: "de" })).toBe(en);
+    expect(getLocale({ language: "fr" })).toBe(fr);
   });
 });

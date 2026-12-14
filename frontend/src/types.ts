@@ -6,6 +6,8 @@ export interface ConsumerPlan {
   granted?: boolean;
   reason?: string;
   reserved_w?: number;
+  power_w?: number | null;
+  flexibility?: string | null;
   preempted_by?: string | null;
 }
 
@@ -35,8 +37,14 @@ export interface HassEntityState {
   attributes?: EnergyPlanAttributes & Record<string, unknown>;
 }
 
+export interface HassLocale {
+  language?: string;
+  number_format?: string;
+  [key: string]: unknown;
+}
+
 export interface HomeAssistant {
-  locale?: string;
+  locale?: HassLocale | string | unknown;
   language?: string;
   states: Record<string, HassEntityState>;
 }
