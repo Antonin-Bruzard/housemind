@@ -72,7 +72,8 @@ def test_cycle_accepts_protected_and_forced_demands() -> None:
 
     grants = Arbiter().run_cycle([module], NOW)["fake"]
 
-    assert [g.reason for g in grants] == [Reason.INSUFFICIENT_POWER, Reason.INSUFFICIENT_POWER]
+    assert [g.reason for g in grants] == [Reason.INSUFFICIENT_POWER, Reason.OK]
+    assert [g.granted for g in grants] == [False, True]
 
 
 def test_stale_demand_is_refused_with_stale_reason() -> None:
