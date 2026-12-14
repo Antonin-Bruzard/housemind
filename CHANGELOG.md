@@ -14,6 +14,7 @@ All notable changes to House Mind are documented in this file. The project follo
 - `battery_use_cap` option on `EnergyConfig` (default `False`, as in EP): measured-grid mode only adds the remaining discharge-cap headroom as battery contribution when enabled.
 - Complete core arbiter in `core/allocator.py`: the six A15 invariants, priority ordering and tie-breaking (A16), hysteresis and minimum on/off durations (A17), preemption with least-priority cuts and superfluous-cut removal (A18), `grid_max`, fail-safe stop and invalid demands (A19), and cautious restart handling (A20).
 - Module registry in `ha/modules.py` (empty in production for lot 0).
+- Pure device logic in `modules/devices/logic/`: validated `DeviceConfig` and `DeviceState`, `Action`, and `build_demand`, `decide_action`, `deficit_s`, `detect_manual_action`, `update_runtime` with 24-hour sliding runtime, minimum 24-hour quota, off-peak fallback (`hc_fallback`), manual forcing, manual grace and manual action detection (Energy Priority 1.10.1 semantics).
 - English and French translations, including every reason code.
 - Tests for the contract, validation, the arbiter cycle, a fake module, architecture rules and the Home Assistant config flow.
 - Development tooling configuration (`pyproject.toml`, pinned `requirements-dev.txt`).
