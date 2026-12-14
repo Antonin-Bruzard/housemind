@@ -10,11 +10,13 @@ import pytest
 from custom_components.housemind.core.contract import Flexibility
 from custom_components.housemind.core.validation import MAX_DURATION_S, ValidationError
 from custom_components.housemind.modules.devices.logic import (
+    MAX_RUNTIME_BUCKETS,
     RUNTIME_WINDOW_S,
     Action,
     DeviceConfig,
     DeviceState,
     Override,
+    RuntimeBucket,
     RuntimeSegment,
 )
 
@@ -73,7 +75,15 @@ def test_device_config_rejects_bad_text(field: str, value: object) -> None:
 
 @pytest.mark.parametrize(
     "entity_id",
-    ["switch", "switch.", ".device", "Switch.device", "switch.Fake", "switch.fake device"],
+    [
+        "switch",
+        "switch.",
+        ".device",
+        "Switch.device",
+        "switch.Fake",
+        "switch.fake device",
+        "switch.fake_device\n",
+    ],
 )
 def test_device_config_rejects_bad_entity_id_format(entity_id: str) -> None:
     with pytest.raises(ValidationError):
@@ -144,6 +154,24 @@ def test_runtime_segment_validates_timestamps() -> None:
         RuntimeSegment(NOW, NOW - timedelta(seconds=1))
 
 
+def test_runtime_bucket_validates_minute_and_seconds() -> None:
+    bucket = RuntimeBucket(NOW, 30.0)
+    assert bucket.minute == NOW
+    assert bucket.seconds == 30.0
+    with pytest.raises(ValidationError):
+        RuntimeBucket(NAIVE, 30.0)
+    with pytest.raises(ValidationError):
+        RuntimeBucket(NOW + timedelta(seconds=1), 30.0)
+    with pytest.raises(ValidationError):
+        RuntimeBucket(NOW, 0.0)
+    with pytest.raises(ValidationError):
+        RuntimeBucket(NOW, -1.0)
+    with pytest.raises(ValidationError):
+        RuntimeBucket(NOW, 60.5)
+    with pytest.raises(ValidationError):
+        RuntimeBucket(NOW, math.nan)
+
+
 def test_device_state_defaults_are_valid() -> None:
     state = DeviceState()
     assert state.is_on is False
@@ -159,17 +187,20 @@ def test_device_state_defaults_are_valid() -> None:
 
 def test_device_state_accepts_valid_values() -> None:
     segment = RuntimeSegment(NOW - timedelta(hours=1), None)
+    bucket = RuntimeBucket(NOW - timedelta(minutes=5), 30.0)
     state = DeviceState(
         is_on=True,
         measured_power_w=1234.5,
         last_change_at=NOW,
         runtime_24h_s=float(RUNTIME_WINDOW_S),
+        runtime_buckets=(bucket,),
         runtime_segments=(segment,),
         override=Override.ON,
         manual_grace_until=NOW + timedelta(seconds=900),
         last_command_at=NOW - timedelta(seconds=5),
         last_commanded_on=False,
     )
+    assert state.runtime_buckets == (bucket,)
     assert state.runtime_segments == (segment,)
 
 
@@ -200,23 +231,25 @@ def test_device_state_rejects_bad_runtime(value: object) -> None:
         DeviceState(runtime_24h_s=value)
 
 
-def test_device_state_rejects_bad_segments() -> None:
+def test_device_state_rejects_bad_segments_and_buckets() -> None:
     with pytest.raises(ValidationError):
         DeviceState(runtime_segments=[RuntimeSegment(NOW)])  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         DeviceState(runtime_segments=(object(),))  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        DeviceState(runtime_buckets=[RuntimeBucket(NOW, 10.0)])  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        DeviceState(runtime_buckets=(object(),))  # type: ignore[arg-type]
 
 
-def test_device_state_rejects_too_many_segments() -> None:
-    segments = tuple(
-        RuntimeSegment(
-            NOW - timedelta(hours=2) + timedelta(seconds=index * 2),
-            NOW - timedelta(hours=2) + timedelta(seconds=index * 2 + 1),
-        )
-        for index in range(501)
+def test_device_state_rejects_too_many_buckets() -> None:
+    origin = NOW - timedelta(minutes=MAX_RUNTIME_BUCKETS + 5)
+    buckets = tuple(
+        RuntimeBucket(origin + timedelta(minutes=index), 10.0)
+        for index in range(MAX_RUNTIME_BUCKETS + 1)
     )
     with pytest.raises(ValidationError):
-        DeviceState(runtime_segments=segments)
+        DeviceState(runtime_buckets=buckets)
 
 
 def test_device_state_enforces_open_segment_invariants() -> None:
@@ -225,6 +258,8 @@ def test_device_state_enforces_open_segment_invariants() -> None:
             is_on=False,
             runtime_segments=(RuntimeSegment(NOW - timedelta(minutes=1), None),),
         )
+    with pytest.raises(ValidationError):
+        DeviceState(is_on=True)
     with pytest.raises(ValidationError):
         DeviceState(
             is_on=True,
@@ -235,24 +270,29 @@ def test_device_state_enforces_open_segment_invariants() -> None:
             is_on=True,
             runtime_segments=(
                 RuntimeSegment(NOW - timedelta(minutes=2), None),
-                RuntimeSegment(NOW - timedelta(minutes=1), NOW),
+                RuntimeSegment(NOW - timedelta(minutes=1), None),
             ),
         )
 
 
-def test_device_state_rejects_unordered_or_overlapping_segments() -> None:
+def test_device_state_rejects_on_without_open_segment() -> None:
+    with pytest.raises(ValidationError):
+        DeviceState(is_on=True, runtime_segments=())
+
+
+def test_device_state_rejects_unordered_or_duplicate_buckets() -> None:
     with pytest.raises(ValidationError):
         DeviceState(
-            runtime_segments=(
-                RuntimeSegment(NOW - timedelta(minutes=1), NOW),
-                RuntimeSegment(NOW - timedelta(minutes=2), NOW - timedelta(minutes=1)),
+            runtime_buckets=(
+                RuntimeBucket(NOW - timedelta(minutes=1), 10.0),
+                RuntimeBucket(NOW - timedelta(minutes=2), 10.0),
             )
         )
     with pytest.raises(ValidationError):
         DeviceState(
-            runtime_segments=(
-                RuntimeSegment(NOW - timedelta(minutes=3), NOW - timedelta(minutes=1)),
-                RuntimeSegment(NOW - timedelta(minutes=2), NOW),
+            runtime_buckets=(
+                RuntimeBucket(NOW - timedelta(minutes=2), 10.0),
+                RuntimeBucket(NOW - timedelta(minutes=2), 20.0),
             )
         )
 

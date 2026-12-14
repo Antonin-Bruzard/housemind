@@ -12,10 +12,21 @@ from custom_components.housemind.modules.devices.logic import (
     COMMAND_SETTLE_SLACK_S,
     DeviceConfig,
     DeviceState,
+    RuntimeSegment,
     detect_manual_action,
 )
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+
+
+def on_state(**overrides: object) -> DeviceState:
+    values: dict[str, object] = {
+        "is_on": True,
+        "last_change_at": NOW - timedelta(minutes=5),
+        "runtime_segments": (RuntimeSegment(NOW - timedelta(minutes=5), None),),
+    }
+    values.update(overrides)
+    return DeviceState(**values)  # type: ignore[arg-type]
 
 
 def make_config(**overrides: object) -> DeviceConfig:
@@ -37,7 +48,7 @@ def test_first_observation_never_triggers_grace() -> None:
 
 
 def test_unchanged_observation_never_triggers_grace() -> None:
-    state = DeviceState(is_on=True, last_change_at=NOW - timedelta(minutes=5))
+    state = on_state()
     result = detect_manual_action(make_config(), state, True, NOW)
     assert result == state
 
@@ -49,14 +60,13 @@ def test_uncommanded_change_opens_grace() -> None:
 
 
 def test_uncommanded_switch_off_opens_grace() -> None:
-    state = DeviceState(is_on=True, last_change_at=NOW - timedelta(minutes=5))
+    state = on_state()
     result = detect_manual_action(make_config(), state, False, NOW)
     assert result.manual_grace_until == NOW + timedelta(seconds=900)
 
 
 def test_recent_matching_command_is_not_manual() -> None:
-    state = DeviceState(
-        is_on=True,
+    state = on_state(
         last_change_at=NOW - timedelta(minutes=5),
         last_command_at=NOW - timedelta(seconds=10),
         last_commanded_on=False,

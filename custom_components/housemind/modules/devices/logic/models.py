@@ -11,10 +11,10 @@ from .. import contract, validation
 
 #: Sliding runtime window: only the last 24 hours of operation are remembered (S14).
 RUNTIME_WINDOW_S = 24 * 3600
-#: Hard cap on remembered segments to bound persisted state (S14).
-MAX_RUNTIME_SEGMENTS = 500
+#: Hard cap on remembered per-minute runtime buckets to bound persisted state (S14).
+MAX_RUNTIME_BUCKETS = RUNTIME_WINDOW_S // 60
 #: Home Assistant entity id format: ``<domain>.<object>`` (S5).
-ENTITY_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\.[a-z0-9_]+$")
+ENTITY_ID_PATTERN = re.compile(r"[a-z][a-z0-9_]*\.[a-z0-9_]+")
 
 
 class Override(StrEnum):
@@ -49,6 +49,24 @@ class RuntimeSegment:
 
 
 @dataclass(frozen=True, slots=True)
+class RuntimeBucket:
+    """Runtime accumulated during one clock minute, timestamped at its start."""
+
+    minute: datetime
+    seconds: float
+
+    def __post_init__(self) -> None:
+        minute = validation.validate_timestamp(self.minute, name="minute")
+        if minute.second != 0 or minute.microsecond != 0:
+            raise validation.ValidationError("minute must be aligned to a minute")
+        seconds = validation.validate_number(
+            self.seconds, minimum=0.0, maximum=60.0, name="seconds"
+        )
+        if seconds <= 0.0:
+            raise validation.ValidationError("seconds must be positive")
+
+
+@dataclass(frozen=True, slots=True)
 class DeviceConfig:
     """Static configuration of one device, bounded on every entry path (S3, S5)."""
 
@@ -67,7 +85,7 @@ class DeviceConfig:
     def __post_init__(self) -> None:
         validation.validate_text(self.key, name="key")
         entity_id = validation.validate_text(self.entity_id, name="entity_id")
-        if not ENTITY_ID_PATTERN.match(entity_id):
+        if not ENTITY_ID_PATTERN.fullmatch(entity_id):
             raise validation.ValidationError("entity_id must match <domain>.<object>")
         validation.validate_number(
             self.power_w, minimum=0.0, maximum=validation.MAX_POWER_W, name="power_w"
@@ -109,7 +127,8 @@ class DeviceState:
     Observed fields: ``is_on``, optional ``measured_power_w`` and
     ``last_change_at``. Command tracking fields ``last_command_at`` and
     ``last_commanded_on`` distinguish our own switching from a manual action.
-    Persisted fields: ``runtime_24h_s`` with its bounded ``runtime_segments``,
+    Persisted fields: ``runtime_24h_s`` with its bounded per-minute
+    ``runtime_buckets``, the exact open ``runtime_segments`` while on,
     ``override`` and ``manual_grace_until``.
     """
 
@@ -117,6 +136,7 @@ class DeviceState:
     measured_power_w: float | None = None
     last_change_at: datetime | None = None
     runtime_24h_s: float = 0.0
+    runtime_buckets: tuple[RuntimeBucket, ...] = ()
     runtime_segments: tuple[RuntimeSegment, ...] = ()
     override: Override = Override.AUTO
     manual_grace_until: datetime | None = None
@@ -141,28 +161,34 @@ class DeviceState:
             maximum=float(RUNTIME_WINDOW_S),
             name="runtime_24h_s",
         )
+        if not isinstance(self.runtime_buckets, tuple):
+            raise validation.ValidationError("runtime_buckets must be a tuple")
+        if len(self.runtime_buckets) > MAX_RUNTIME_BUCKETS:
+            raise validation.ValidationError("runtime_buckets exceeds the maximum length")
+        for index, bucket in enumerate(self.runtime_buckets):
+            if not isinstance(bucket, RuntimeBucket):
+                raise validation.ValidationError(
+                    "runtime_buckets must contain RuntimeBucket values"
+                )
+            if index > 0 and bucket.minute <= self.runtime_buckets[index - 1].minute:
+                raise validation.ValidationError(
+                    "runtime_buckets must be ordered by strictly increasing minute"
+                )
         if not isinstance(self.runtime_segments, tuple):
             raise validation.ValidationError("runtime_segments must be a tuple")
-        if len(self.runtime_segments) > MAX_RUNTIME_SEGMENTS:
-            raise validation.ValidationError("runtime_segments exceeds the maximum length")
-        for index, segment in enumerate(self.runtime_segments):
+        if len(self.runtime_segments) > 1:
+            raise validation.ValidationError("runtime_segments holds at most the open segment")
+        for segment in self.runtime_segments:
             if not isinstance(segment, RuntimeSegment):
                 raise validation.ValidationError(
                     "runtime_segments must contain RuntimeSegment values"
                 )
-            if index > 0:
-                previous = self.runtime_segments[index - 1]
-                if previous.end is None or segment.start < previous.end:
-                    raise validation.ValidationError(
-                        "runtime_segments must be ordered and non-overlapping"
-                    )
-            if segment.end is None:
-                if index != len(self.runtime_segments) - 1:
-                    raise validation.ValidationError("only the last segment may be open")
-                if not self.is_on:
-                    raise validation.ValidationError("an open segment requires is_on to be true")
-        if self.is_on and self.runtime_segments and self.runtime_segments[-1].end is not None:
-            raise validation.ValidationError("an on device must end with an open segment")
+            if segment.end is not None:
+                raise validation.ValidationError("closed runtime must be stored in runtime_buckets")
+            if not self.is_on:
+                raise validation.ValidationError("an open segment requires is_on to be true")
+        if self.is_on and not self.runtime_segments:
+            raise validation.ValidationError("an on device requires an open runtime segment")
         if not isinstance(self.override, Override):
             raise validation.ValidationError("override must be an Override value")
         if self.manual_grace_until is not None:

@@ -13,10 +13,21 @@ from custom_components.housemind.modules.devices.logic import (
     DeviceConfig,
     DeviceState,
     Override,
+    RuntimeSegment,
     decide_action,
 )
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+
+
+def on_state(**overrides: object) -> DeviceState:
+    values: dict[str, object] = {
+        "is_on": True,
+        "last_change_at": NOW - timedelta(minutes=5),
+        "runtime_segments": (RuntimeSegment(NOW - timedelta(minutes=5), None),),
+    }
+    values.update(overrides)
+    return DeviceState(**values)  # type: ignore[arg-type]
 
 
 def make_config(key: str = "water_heater") -> DeviceConfig:
@@ -40,7 +51,8 @@ def make_grant(granted: bool, key: str = "water_heater") -> Grant:
 def test_decide_action_follows_grant_and_observed_state(
     granted: bool, is_on: bool, expected: Action
 ) -> None:
-    action = decide_action(make_config(), DeviceState(is_on=is_on), make_grant(granted), NOW)
+    state = on_state() if is_on else DeviceState()
+    action = decide_action(make_config(), state, make_grant(granted), NOW)
     assert action is expected
 
 
@@ -49,7 +61,11 @@ def test_decide_action_follows_grant_and_observed_state(
     [(True, False), (True, True), (False, True), (False, False)],
 )
 def test_manual_grace_blocks_every_action(granted: bool, is_on: bool) -> None:
-    state = DeviceState(is_on=is_on, manual_grace_until=NOW + timedelta(seconds=1))
+    state = (
+        on_state(manual_grace_until=NOW + timedelta(seconds=1))
+        if is_on
+        else DeviceState(is_on=False, manual_grace_until=NOW + timedelta(seconds=1))
+    )
     assert decide_action(make_config(), state, make_grant(granted), NOW) is Action.NONE
 
 
@@ -68,17 +84,20 @@ def test_grace_end_instant_allows_actions() -> None:
     ],
 )
 def test_manual_force_wins_during_grace(override: Override, is_on: bool, expected: Action) -> None:
-    state = DeviceState(
-        is_on=is_on,
-        override=override,
-        manual_grace_until=NOW + timedelta(seconds=600),
+    state = (
+        on_state(override=override, manual_grace_until=NOW + timedelta(seconds=600))
+        if is_on
+        else DeviceState(
+            is_on=False,
+            override=override,
+            manual_grace_until=NOW + timedelta(seconds=600),
+        )
     )
     assert decide_action(make_config(), state, make_grant(not is_on), NOW) is expected
 
 
 def test_fail_safe_stop_cuts_during_grace() -> None:
-    state = DeviceState(
-        is_on=True,
+    state = on_state(
         manual_grace_until=NOW + timedelta(seconds=600),
     )
     grant = Grant(key="water_heater", granted=False, reason=Reason.SENSORS_UNAVAILABLE)
@@ -86,8 +105,7 @@ def test_fail_safe_stop_cuts_during_grace() -> None:
 
 
 def test_fail_safe_stop_preserves_manual_force_on() -> None:
-    state = DeviceState(
-        is_on=True,
+    state = on_state(
         override=Override.ON,
         manual_grace_until=NOW + timedelta(seconds=600),
     )
@@ -96,8 +114,7 @@ def test_fail_safe_stop_preserves_manual_force_on() -> None:
 
 
 def test_non_fail_safe_refusal_keeps_grace() -> None:
-    state = DeviceState(
-        is_on=True,
+    state = on_state(
         manual_grace_until=NOW + timedelta(seconds=600),
     )
     grant = Grant(key="water_heater", granted=False, reason=Reason.INSUFFICIENT_POWER)
@@ -128,8 +145,7 @@ def test_new_command_allowed_after_settle_window() -> None:
 
 
 def test_recent_command_blocks_opposite_command_during_settle() -> None:
-    state = DeviceState(
-        is_on=True,
+    state = on_state(
         last_command_at=NOW,
         last_commanded_on=True,
     )

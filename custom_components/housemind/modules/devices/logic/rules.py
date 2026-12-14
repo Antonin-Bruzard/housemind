@@ -7,12 +7,13 @@ from datetime import datetime, timedelta
 
 from .. import contract, validation
 from .models import (
-    MAX_RUNTIME_SEGMENTS,
+    MAX_RUNTIME_BUCKETS,
     RUNTIME_WINDOW_S,
     Action,
     DeviceConfig,
     DeviceState,
     Override,
+    RuntimeBucket,
     RuntimeSegment,
 )
 
@@ -126,6 +127,9 @@ def decide_action(
         raise validation.ValidationError("grant key does not match config key")
     current = validation.validate_timestamp(now, name="now")
 
+    # Decided EP deviation (A46): the fail-safe stop cuts through a manual
+    # grace (EP scheduler.py:242 runs before the forcing step) but never
+    # overrides an explicit manual force on.
     fail_safe_stop = grant.reason is contract.Reason.SENSORS_UNAVAILABLE and not grant.granted
     if state.override is Override.ON:
         target_on = True
@@ -180,31 +184,77 @@ def detect_manual_action(
     )
 
 
-def _close_open_segment(segments: list[RuntimeSegment], now: datetime) -> None:
-    if segments and segments[-1].end is None:
-        segments[-1] = RuntimeSegment(segments[-1].start, now)
+def _find_bucket_index(buckets: list[RuntimeBucket], minute: datetime) -> int:
+    low, high = 0, len(buckets)
+    while low < high:
+        mid = (low + high) // 2
+        if buckets[mid].minute < minute:
+            low = mid + 1
+        else:
+            high = mid
+    return low
 
 
-def _compact_segments(segments: list[RuntimeSegment]) -> list[RuntimeSegment]:
-    """Compact the oldest closed segments into one bounded aggregate.
+def _add_interval_to_buckets(
+    buckets: list[RuntimeBucket],
+    start: datetime,
+    end: datetime,
+    floor_minute: datetime,
+    current: datetime,
+) -> list[RuntimeBucket]:
+    """Fold one closed on-interval into timestamped per-minute buckets.
 
-    The aggregate keeps the exact summed runtime and ends at the latest end of
-    the compacted prefix, so the right-packed interval never undercounts the
-    recent 24-hour total and stays disjoint from the kept tail.
+    The oldest bucket is kept whole even when it straddles the window floor:
+    the proration happens at read time so the stored minute stays complete.
     """
-    tail_count = MAX_RUNTIME_SEGMENTS - 1
-    prefix = segments[: len(segments) - tail_count]
-    tail = segments[len(segments) - tail_count :]
-    total_seconds = 0.0
-    for segment in prefix:
-        end = segment.end if segment.end is not None else segment.start
-        total_seconds += (end - segment.start).total_seconds()
-    last_end = prefix[-1].end if prefix[-1].end is not None else prefix[-1].start
-    merged = RuntimeSegment(
-        last_end - timedelta(seconds=total_seconds),
-        last_end,
-    )
-    return [merged, *tail]
+    clip_start = max(start, floor_minute)
+    clip_end = min(end, current)
+    if clip_end <= clip_start:
+        return buckets
+    cursor = clip_start.replace(second=0, microsecond=0)
+    while cursor < clip_end:
+        minute_end = cursor + timedelta(minutes=1)
+        overlap_start = max(clip_start, cursor)
+        overlap_end = min(clip_end, minute_end)
+        added = (overlap_end - overlap_start).total_seconds()
+        if added > 0:
+            index = _find_bucket_index(buckets, cursor)
+            if index < len(buckets) and buckets[index].minute == cursor:
+                seconds = min(60.0, buckets[index].seconds + added)
+                buckets[index] = RuntimeBucket(cursor, seconds)
+            else:
+                buckets.insert(index, RuntimeBucket(cursor, added))
+        cursor = minute_end
+    return buckets
+
+
+def _trim_buckets(buckets: list[RuntimeBucket], floor_minute: datetime) -> list[RuntimeBucket]:
+    first = _find_bucket_index(buckets, floor_minute)
+    if first:
+        buckets = buckets[first:]
+    if len(buckets) > MAX_RUNTIME_BUCKETS:
+        buckets = buckets[-MAX_RUNTIME_BUCKETS:]
+    return buckets
+
+
+def _runtime_from_buckets(
+    buckets: list[RuntimeBucket],
+    floor: datetime,
+    current: datetime,
+) -> float:
+    total = 0.0
+    first_index = 0
+    if buckets and buckets[0].minute < floor:
+        oldest = buckets[0]
+        minute_end = oldest.minute + timedelta(minutes=1)
+        fraction = (minute_end - floor).total_seconds() / 60.0
+        total += oldest.seconds * max(0.0, min(1.0, fraction))
+        first_index = 1
+    for bucket in buckets[first_index:]:
+        if bucket.minute > current:
+            break
+        total += bucket.seconds
+    return total
 
 
 def update_runtime(
@@ -212,12 +262,20 @@ def update_runtime(
     observed_on: bool,
     now: datetime,
 ) -> DeviceState:
-    """Update the bounded 24-hour sliding runtime counter from the observed state."""
+    """Update the bounded 24-hour sliding runtime counter from the observed state.
+
+    Closed intervals land in timestamped per-minute buckets (at most 1 440),
+    while the currently open segment stays exact; the oldest minute straddling
+    the 24-hour floor is counted pro rata.
+    """
     _validate_state(state)
     if not isinstance(observed_on, bool):
         raise validation.ValidationError("observed_on must be a boolean")
     current = validation.validate_timestamp(now, name="now")
 
+    floor = current - timedelta(seconds=RUNTIME_WINDOW_S)
+    floor_minute = floor.replace(second=0, microsecond=0)
+    buckets = list(state.runtime_buckets)
     segments = list(state.runtime_segments)
     is_on = state.is_on
     last_change_at = state.last_change_at
@@ -226,38 +284,35 @@ def update_runtime(
         is_on = observed_on
         last_change_at = current
         if observed_on:
-            segments.append(RuntimeSegment(current))
+            segments = [RuntimeSegment(current)]
+        else:
+            segments = []
     elif observed_on != is_on:
-        if is_on:
-            _close_open_segment(segments, current)
+        if is_on and segments:
+            if current > segments[-1].start:
+                buckets = _add_interval_to_buckets(
+                    buckets, segments[-1].start, current, floor_minute, current
+                )
+            segments = []
         if observed_on:
-            segments.append(RuntimeSegment(current))
+            segments = [RuntimeSegment(current)]
         is_on = observed_on
         last_change_at = current
 
-    floor = current - timedelta(seconds=RUNTIME_WINDOW_S)
-    kept: list[RuntimeSegment] = []
-    for segment in segments:
-        if segment.end is not None and segment.end <= floor:
-            continue
-        kept.append(segment)
-    if len(kept) > MAX_RUNTIME_SEGMENTS:
-        kept = _compact_segments(kept)
+    buckets = _trim_buckets(buckets, floor_minute)
 
-    runtime = 0.0
-    for segment in kept:
-        start = segment.start
-        end = segment.end if segment.end is not None else current
-        effective_start = max(start, floor)
-        effective_end = min(end, current)
-        if effective_end > effective_start:
-            runtime += (effective_end - effective_start).total_seconds()
-    runtime = min(runtime, float(RUNTIME_WINDOW_S))
+    runtime = _runtime_from_buckets(buckets, floor, current)
+    if is_on and segments:
+        effective_start = max(segments[-1].start, floor)
+        if current > effective_start:
+            runtime += (current - effective_start).total_seconds()
+    runtime = max(0.0, min(runtime, float(RUNTIME_WINDOW_S)))
 
     return replace(
         state,
         is_on=is_on,
         last_change_at=last_change_at,
         runtime_24h_s=runtime,
-        runtime_segments=tuple(kept),
+        runtime_buckets=tuple(buckets),
+        runtime_segments=tuple(segments),
     )
