@@ -230,7 +230,8 @@ def compute_budget(
         except ValidationError:
             pass
     if solar_w is None or load_w is None or (config.mode is EnergyMode.GRID and grid_w is None):
-        return _invalid_budget(config, base_load_w=load_w if load_w is not None else 0.0)
+        invalid_base_load_w = max(0.0, load_w - active_power) if load_w is not None else 0.0
+        return _invalid_budget(config, base_load_w=invalid_base_load_w)
 
     battery_w = _optional_reading(
         readings.battery_w,

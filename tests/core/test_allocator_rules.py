@@ -1457,6 +1457,54 @@ def test_invalid_budget_forced_without_load_uses_reservations_sum() -> None:
     assert grants["second"].reason is Reason.GRID_LIMIT
 
 
+def test_invalid_budget_subtracts_active_power_once_for_grid_max() -> None:
+    arbiter = started_arbiter()
+    module = FakeModule(
+        "fake",
+        [
+            make_demand(
+                "forced",
+                power_w=2000.0,
+                flexibility=Flexibility.FORCED,
+                active=True,
+                min_on_s=0,
+                declared_at=NOW,
+            )
+        ],
+    )
+    budget = compute_budget(
+        EnergyConfig(grid_max_w=4000.0),
+        EnergyReadings(
+            solar_w=None,
+            load_w=2500.0,
+            load_at=NOW,
+        ),
+        active_power_w=2000.0,
+        now=NOW,
+    )
+    grant = arbiter.run_cycle([module], NOW, budget)["fake"][0]
+    assert budget.valid is False
+    assert budget.base_load_w == 500.0
+    assert grant.granted is True
+    assert grant.reason is Reason.OK
+
+
+def test_disappeared_consumer_state_removed_at_exact_min_off_boundary() -> None:
+    arbiter = started_arbiter()
+    module = FakeModule("fake", [make_demand("gone", power_w=500.0, min_off_s=30, declared_at=NOW)])
+    arbiter.run_cycle([module], NOW, make_budget(1000.0))
+    assert len(arbiter._states) == 1
+
+    t1 = NOW + timedelta(seconds=10)
+    module.demands = []
+    arbiter.run_cycle([module], t1, make_budget(1000.0))
+    assert len(arbiter._states) == 1
+
+    exact = t1 + timedelta(seconds=30)
+    arbiter.run_cycle([module], exact, make_budget(1000.0))
+    assert arbiter._states == {}
+
+
 def test_invalid_budget_forced_from_compute_budget_uses_measured_load() -> None:
     arbiter = started_arbiter()
     module = FakeModule(
