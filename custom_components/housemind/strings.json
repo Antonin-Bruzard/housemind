@@ -1,0 +1,25 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up House Mind",
+        "description": "Add the single House Mind instance. All settings are managed from the House Mind panel."
+      }
+    },
+    "abort": {
+      "already_configured": "House Mind is already configured."
+    }
+  },
+  "common": {
+    "reason_ok": "Granted",
+    "reason_no_demand": "No demand",
+    "reason_insufficient_power": "Insufficient power",
+    "reason_min_on": "Minimum run time not elapsed",
+    "reason_min_off": "Minimum off time not elapsed",
+    "reason_preempted": "Preempted by a higher-priority consumer",
+    "reason_sensors_unavailable": "Sensors unavailable",
+    "reason_grid_limit": "Grid limit reached",
+    "reason_stale_demand": "Demand is too old",
+    "reason_invalid_demand": "Invalid demand"
+  }
+}

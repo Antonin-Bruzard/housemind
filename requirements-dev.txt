@@ -1,0 +1,7 @@
+# Development and test dependencies, pinned for reproducibility.
+# pytest-homeassistant-custom-component 0.13.329 pins Home Assistant 2026.5.0,
+# the minimum declared in hacs.json.
+pytest-homeassistant-custom-component==0.13.329
+pytest-cov==7.1.0
+ruff==0.17.7
+mypy==2.4.1

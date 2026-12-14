@@ -1,0 +1,12 @@
+{
+  "domain": "housemind",
+  "name": "House Mind",
+  "codeowners": ["@Antonin-Bruzard"],
+  "config_flow": true,
+  "documentation": "https://github.com/Antonin-Bruzard/housemind",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/Antonin-Bruzard/housemind/issues",
+  "requirements": [],
+  "version": "0.0.0"
+}

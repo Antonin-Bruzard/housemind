@@ -64,15 +64,15 @@ Le contrat est un petit module de types dans `core/contract.py`. Il est **gelé 
 | `hysteresis_w` | nombre ≥ 0 | Creux de budget toléré pour **garder** un accord déjà donné. |
 | `declared_at` | horodatage | Pour la fraîcheur (A11). |
 
-- **A8** : pour chaque `Demand`, l'arbitre renvoie un `Grant` : `key`, `granted` (booléen), `reason` (code, A10), `reserved_w`, et `preempted_by` (clé du consommateur qui a causé la coupure, sinon vide). Un module ne reçoit que les `Grant` de ses propres consommateurs.
+- **A8** : pour chaque `Demand`, l'arbitre renvoie un `Grant` : `key`, `granted` (booléen), `reason` (code, A10), `reserved_w`, et `preempted_by` (`"<module>:<key>"` du consommateur qui a causé la coupure, construit par `preempted_by_ref`, sinon vide). Un seul `Grant` par clé : si une clé apparaît plusieurs fois dans les demandes d'un module, elle est refusée une fois avec `invalid_demand`. Une demande sans clé exploitable ne reçoit aucun `Grant`. Un module ne reçoit que les `Grant` de ses propres consommateurs.
 - **A9** : trois niveaux de flexibilité, et seulement ceux-là en v1 (un quatrième, par exemple une puissance modulable, exige un ADR) :
   - `preemptible` : peut être coupé par un consommateur plus prioritaire, une fois sa durée minimale de marche écoulée ;
   - `protected` : compté dans le budget, jamais coupé par préemption (grâce manuelle, durée minimale en cours) ;
   - `forced` : consomme quoi qu'il arrive, hors budget solaire (forçage manuel, heures creuses, pièce en créneau confort ou en préchauffage appris). Compté dans le budget, jamais préempté. La limite réseau et l'arrêt de sécurité l'emportent (A19).
-- **A10** : la raison d'un accord ou d'un refus est un **code** stable (`ok`, `no_demand`, `insufficient_power`, `min_on`, `min_off`, `preempted`, `sensors_unavailable`, `grid_limit`, `stale_demand`…), jamais une phrase. L'interface les traduit en `en` et `fr` (A38). La liste des codes est dans `core/contract.py` ; en ajouter un exige sa traduction.
-- **A11** : le cœur tourne à son rythme (10 s par défaut) ; un module peut recalculer sa demande plus lentement (par exemple le MPC d'une pièce). L'arbitre lit la dernière `Demand` déclarée. Une demande plus vieille que `3 × l'intervalle du module` est ignorée (code `stale_demand`) : refus par défaut. Un module en erreur déclare toutes ses demandes sans demande (`wants_power` faux) plutôt que de faire échouer le cycle des autres.
+- **A10** : la raison d'un accord ou d'un refus est un **code** stable (`ok`, `no_demand`, `insufficient_power`, `min_on`, `min_off`, `preempted`, `sensors_unavailable`, `grid_limit`, `stale_demand`, `invalid_demand`…), jamais une phrase. L'interface les traduit en `en` et `fr` (A38). La liste des codes est dans `core/contract.py` ; en ajouter un exige sa traduction.
+- **A11** : le cœur tourne à son rythme (10 s par défaut) ; un module peut recalculer sa demande plus lentement (par exemple le MPC d'une pièce). Chaque module expose `interval_s` dans le protocole `ConsumerModule`. L'arbitre lit la dernière `Demand` déclarée. Une demande plus vieille que `3 × interval_s` du module est ignorée (code `stale_demand`) : refus par défaut. Un module en erreur déclare toutes ses demandes sans demande (`wants_power` faux) plutôt que de faire échouer le cycle des autres.
 - **A12** : **ajouter un module ne modifie pas `core/`**. Une classe de module implémente le protocole `ConsumerModule` (`core/contract.py`) :
-  - `module_id` ;
+  - `module_id` et `interval_s` ;
   - `async_setup(host)` et `async_unload()` ;
   - `declare(now) → liste de Demand` ;
   - `apply(grants, now)` : applique les accords (appels de service, entités) ;
@@ -108,7 +108,7 @@ Les règles suivantes reprennent EP (A10, A11, A12, A21 et le planificateur d'or
 - **A19** : sûretés du cœur. Origine : EP S13.
   - La limite réseau `grid_max` garde son effet : un accord `forced` qui la ferait dépasser est refusé (`grid_limit`).
   - Arrêt de sécurité : budget invalide et option activée, les appareils allumés sont coupés (comportement EP). Pour une pièce, budget invalide veut dire pas de surplus, donc retour au planning (A24), jamais une coupure du chauffage en créneau confort.
-  - Une demande, une priorité ou une puissance invalide (non finie, hors bornes) est remplacée par la valeur de repli du consommateur ; elle ne fait pas échouer le cycle.
+  - Une demande invalide (non finie, hors bornes) est refusée avec `invalid_demand` ; elle ne fait pas échouer le cycle.
 - **A20** : redémarrage de Home Assistant. Au premier cycle, aucune coupure de préemption et aucune rafale d'allumages ; les durées d'accord sont reconstruites prudemment (détail dans la spec du lot 1). Un redémarrage ne perd pas ce que les modules ont appris (A32).
 
 ## Module « appareils » (ex-EP)

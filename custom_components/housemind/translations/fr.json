@@ -1,0 +1,25 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurer House Mind",
+        "description": "Ajoutez l'instance unique de House Mind. Tous les réglages se font dans le panneau House Mind."
+      }
+    },
+    "abort": {
+      "already_configured": "House Mind est déjà configuré."
+    }
+  },
+  "common": {
+    "reason_ok": "Accordé",
+    "reason_no_demand": "Aucune demande",
+    "reason_insufficient_power": "Puissance insuffisante",
+    "reason_min_on": "Durée minimale de marche non écoulée",
+    "reason_min_off": "Durée minimale d'arrêt non écoulée",
+    "reason_preempted": "Coupé par un consommateur plus prioritaire",
+    "reason_sensors_unavailable": "Capteurs indisponibles",
+    "reason_grid_limit": "Limite réseau atteinte",
+    "reason_stale_demand": "Demande trop ancienne",
+    "reason_invalid_demand": "Demande invalide"
+  }
+}
