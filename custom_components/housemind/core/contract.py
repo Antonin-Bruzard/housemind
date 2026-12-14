@@ -68,8 +68,12 @@ def preempted_by_ref(module: str, key: str) -> str:
     """Build the ``"<module>:<key>"`` reference used by ``Grant.preempted_by``."""
     if not isinstance(module, str) or not module.strip():
         raise ValueError("module must be a non-empty string")
+    if module != module.strip():
+        raise ValueError("module must not have leading or trailing whitespace")
     if not isinstance(key, str) or not key.strip():
         raise ValueError("key must be a non-empty string")
+    if key != key.strip():
+        raise ValueError("key must not have leading or trailing whitespace")
     if ":" in module:
         raise ValueError("module must not contain ':'")
     return f"{module}:{key}"

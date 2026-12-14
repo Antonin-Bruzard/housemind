@@ -8,11 +8,40 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from custom_components.housemind.core.allocator import Arbiter
-from custom_components.housemind.core.contract import Demand, Flexibility, Reason
+from custom_components.housemind.core.contract import Demand, Flexibility, Grant, Reason
 from custom_components.housemind.core.validation import ValidationError
 from tests.fake_module import FakeModule, make_demand
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+
+
+class _IntervalAttributeErrorModule:
+    """Module whose ``interval_s`` property raises ``AttributeError``."""
+
+    def __init__(self, module_id: str, demands: list[Demand]) -> None:
+        self._module_id = module_id
+        self.demands = demands
+        self.received_grants: list[list[Grant]] = []
+
+    @property
+    def module_id(self) -> str:
+        return self._module_id
+
+    @property
+    def interval_s(self) -> float:
+        raise AttributeError("interval_s missing")
+
+    async def async_setup(self, host: object) -> None:
+        return None
+
+    async def async_unload(self) -> None:
+        return None
+
+    def declare(self, now: datetime) -> list[Demand]:
+        return self.demands
+
+    def apply(self, grants: list[Grant], now: datetime) -> None:
+        self.received_grants.append(list(grants))
 
 
 def test_cycle_returns_one_grant_per_consumer_with_default_refusal() -> None:
@@ -186,6 +215,38 @@ def test_module_with_invalid_interval_does_not_block_other_modules(
     ]
     assert healthy.received_grants
     assert any("interval_s" in record.message for record in caplog.records)
+
+
+def test_interval_s_attribute_error_isolated_to_faulty_module(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bad = _IntervalAttributeErrorModule(
+        "bad",
+        [
+            make_demand("bad_a", module="bad", declared_at=NOW),
+            make_demand("bad_b", module="bad", declared_at=NOW, wants_power=False),
+        ],
+    )
+    healthy = FakeModule(
+        "healthy", [make_demand("good", module="healthy", declared_at=NOW)]
+    )
+
+    with caplog.at_level(logging.ERROR):
+        results = Arbiter().run_cycle([bad, healthy], NOW)
+
+    assert [(g.key, g.granted, g.reason) for g in results["bad"]] == [
+        ("bad_a", False, Reason.INVALID_DEMAND),
+        ("bad_b", False, Reason.INVALID_DEMAND),
+    ]
+    assert bad.received_grants == [results["bad"]]
+    assert [(g.key, g.granted, g.reason) for g in results["healthy"]] == [
+        ("good", False, Reason.INSUFFICIENT_POWER)
+    ]
+    assert healthy.received_grants == [results["healthy"]]
+    assert any(
+        "bad" in record.message and "interval_s" in record.message
+        for record in caplog.records
+    )
 
 
 def test_module_exception_does_not_prevent_other_grants(

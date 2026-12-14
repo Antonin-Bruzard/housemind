@@ -50,7 +50,7 @@ class Arbiter:
             entries = self._collect(module, current)
             try:
                 max_age = self.max_age_s(module)
-            except ValidationError:
+            except Exception:
                 _LOGGER.exception("Module %s has an invalid interval_s", module_id)
                 grants = [
                     Grant(entry.key, False, Reason.INVALID_DEMAND) for entry in entries

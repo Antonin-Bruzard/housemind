@@ -72,7 +72,7 @@ Le contrat est un petit module de types dans `core/contract.py`. Il est **gelé 
 - **A10** : la raison d'un accord ou d'un refus est un **code** stable (`ok`, `no_demand`, `insufficient_power`, `min_on`, `min_off`, `preempted`, `sensors_unavailable`, `grid_limit`, `stale_demand`, `invalid_demand`…), jamais une phrase. L'interface les traduit en `en` et `fr` (A38). La liste des codes est dans `core/contract.py` ; en ajouter un exige sa traduction.
 - **A11** : le cœur tourne à son rythme (10 s par défaut) ; un module peut recalculer sa demande plus lentement (par exemple le MPC d'une pièce). Chaque module expose `interval_s` dans le protocole `ConsumerModule`. L'arbitre lit la dernière `Demand` déclarée. Une demande plus vieille que `3 × interval_s` du module est ignorée (code `stale_demand`) : refus par défaut. Un module en erreur déclare toutes ses demandes sans demande (`wants_power` faux) plutôt que de faire échouer le cycle des autres.
 - **A12** : **ajouter un module ne modifie pas `core/`**. Une classe de module implémente le protocole `ConsumerModule` (`core/contract.py`) :
-  - `module_id` ;
+  - `module_id` et `interval_s` ;
   - `async_setup(host)` et `async_unload()` ;
   - `declare(now) → liste de Demand` ;
   - `apply(grants, now)` : applique les accords (appels de service, entités) ;
