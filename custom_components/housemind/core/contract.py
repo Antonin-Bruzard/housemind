@@ -64,6 +64,27 @@ class Grant:
     preempted_by: str = ""
 
 
+def preempted_by_ref(module: str, key: str) -> str:
+    """Build the ``"<module>:<key>"`` reference used by ``Grant.preempted_by``."""
+    if not isinstance(module, str) or not module.strip():
+        raise ValueError("module must be a non-empty string")
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("key must be a non-empty string")
+    if ":" in module:
+        raise ValueError("module must not contain ':'")
+    return f"{module}:{key}"
+
+
+def parse_preempted_by(ref: str) -> tuple[str, str]:
+    """Parse ``"<module>:<key>"``, splitting on the first colon."""
+    if not isinstance(ref, str):
+        raise ValueError("ref must be a string")
+    module, separator, key = ref.partition(":")
+    if not separator or not module.strip() or not key.strip():
+        raise ValueError("ref must be '<module>:<key>'")
+    return module, key
+
+
 @runtime_checkable
 class ConsumerModule(Protocol):
     """Protocol implemented by every consumer module."""

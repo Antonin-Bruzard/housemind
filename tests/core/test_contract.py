@@ -12,6 +12,8 @@ from custom_components.housemind.core.contract import (
     Flexibility,
     Grant,
     Reason,
+    parse_preempted_by,
+    preempted_by_ref,
 )
 from tests.fake_module import FakeModule, make_demand
 
@@ -54,17 +56,48 @@ def test_demand_fields_and_immutability() -> None:
         demand.power_w = 0.0  # type: ignore[misc]
 
 
-def test_grant_defaults_and_preempted_by_format() -> None:
+def test_grant_defaults() -> None:
     grant = Grant(key="device_a", granted=False, reason=Reason.NO_DEMAND)
     assert grant.reserved_w == 0.0
     assert grant.preempted_by == ""
-    preempted = Grant(
-        key="device_a", granted=False, reason=Reason.PREEMPTED, preempted_by="devices:device_b"
-    )
-    module, key = preempted.preempted_by.split(":", 1)
-    assert (module, key) == ("devices", "device_b")
     with pytest.raises(FrozenInstanceError):
         grant.granted = True  # type: ignore[misc]
+
+
+def test_preempted_by_ref_round_trip() -> None:
+    ref = preempted_by_ref("devices", "device_b")
+    assert ref == "devices:device_b"
+    assert parse_preempted_by(ref) == ("devices", "device_b")
+
+    with_colon = preempted_by_ref("devices", "zone:key:1")
+    assert with_colon == "devices:zone:key:1"
+    assert parse_preempted_by(with_colon) == ("devices", "zone:key:1")
+
+
+@pytest.mark.parametrize(
+    ("module", "key"),
+    [
+        ("", "device_b"),
+        ("   ", "device_b"),
+        ("devices", ""),
+        ("devices", "   "),
+        ("dev:ices", "device_b"),
+        (123, "device_b"),
+        ("devices", 123),
+    ],
+)
+def test_preempted_by_ref_rejects_invalid_inputs(module: object, key: object) -> None:
+    with pytest.raises(ValueError):
+        preempted_by_ref(module, key)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "ref",
+    ["", "devices", ":", "devices:", ":device_b", "  :device_b", "devices:  ", 123],
+)
+def test_parse_preempted_by_rejects_invalid_inputs(ref: object) -> None:
+    with pytest.raises(ValueError):
+        parse_preempted_by(ref)  # type: ignore[arg-type]
 
 
 def test_demand_is_hashable() -> None:

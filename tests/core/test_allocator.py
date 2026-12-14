@@ -137,9 +137,55 @@ def test_mismatched_module_and_duplicate_keys_receive_invalid_reason() -> None:
 
     assert [(g.key, g.reason) for g in grants] == [
         ("wrong", Reason.INVALID_DEMAND),
-        ("dup", Reason.INSUFFICIENT_POWER),
         ("dup", Reason.INVALID_DEMAND),
     ]
+
+
+def test_duplicate_key_refused_once_with_single_grant() -> None:
+    demands = [
+        make_demand("dup", declared_at=NOW, power_w=10.0),
+        make_demand("dup", declared_at=NOW, power_w=20.0),
+        make_demand("dup", declared_at=NOW, power_w=30.0),
+        make_demand("ok", declared_at=NOW),
+    ]
+    module = FakeModule("fake", demands)
+
+    grants = Arbiter().run_cycle([module], NOW)["fake"]
+
+    assert [g.key for g in grants].count("dup") == 1
+    assert [(g.key, g.reason) for g in grants] == [
+        ("dup", Reason.INVALID_DEMAND),
+        ("ok", Reason.INSUFFICIENT_POWER),
+    ]
+
+
+def test_module_with_invalid_interval_does_not_block_other_modules(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bad = FakeModule(
+        "bad",
+        [
+            make_demand("bad_a", module="bad", declared_at=NOW),
+            make_demand("bad_b", module="bad", declared_at=NOW, wants_power=False),
+        ],
+        interval_s=0.0,
+    )
+    healthy = FakeModule(
+        "healthy", [make_demand("good", module="healthy", declared_at=NOW)]
+    )
+
+    with caplog.at_level(logging.ERROR):
+        results = Arbiter().run_cycle([bad, healthy], NOW)
+
+    assert [(g.key, g.granted, g.reason) for g in results["bad"]] == [
+        ("bad_a", False, Reason.INVALID_DEMAND),
+        ("bad_b", False, Reason.INVALID_DEMAND),
+    ]
+    assert [(g.key, g.granted, g.reason) for g in results["healthy"]] == [
+        ("good", False, Reason.INSUFFICIENT_POWER)
+    ]
+    assert healthy.received_grants
+    assert any("interval_s" in record.message for record in caplog.records)
 
 
 def test_module_exception_does_not_prevent_other_grants(

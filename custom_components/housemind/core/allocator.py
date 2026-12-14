@@ -48,7 +48,15 @@ class Arbiter:
         for module in modules:
             module_id = module.module_id
             entries = self._collect(module, current)
-            grants = self._decide(module, entries, current)
+            try:
+                max_age = self.max_age_s(module)
+            except ValidationError:
+                _LOGGER.exception("Module %s has an invalid interval_s", module_id)
+                grants = [
+                    Grant(entry.key, False, Reason.INVALID_DEMAND) for entry in entries
+                ]
+            else:
+                grants = self._decide(entries, current, max_age)
             results[module_id] = grants
             self._apply(module, grants, current)
         return results
@@ -63,9 +71,8 @@ class Arbiter:
                 for demand in self._last_demands.get(module.module_id, [])
             ]
 
-        entries: list[Demand | Grant] = []
-        valid: list[Demand] = []
-        seen: set[str] = set()
+        keyed: list[tuple[str, object]] = []
+        counts: dict[str, int] = {}
         for demand in raw_demands:
             key = (
                 demand.key
@@ -77,13 +84,21 @@ class Arbiter:
             if key is None:
                 _LOGGER.debug("Ignoring demand without a usable key from module %s", module.module_id)
                 continue
-            if key in seen:
-                _LOGGER.debug("Duplicate demand key from module %s", module.module_id)
-                entries.append(Grant(key, False, Reason.INVALID_DEMAND))
+            keyed.append((key, demand))
+            counts[key] = counts.get(key, 0) + 1
+
+        entries: list[Demand | Grant] = []
+        valid: list[Demand] = []
+        refused_duplicates: set[str] = set()
+        for key, item in keyed:
+            if counts[key] > 1:
+                if key not in refused_duplicates:
+                    refused_duplicates.add(key)
+                    _LOGGER.debug("Duplicate demand key from module %s", module.module_id)
+                    entries.append(Grant(key, False, Reason.INVALID_DEMAND))
                 continue
-            seen.add(key)
             try:
-                checked = validate_demand(demand)
+                checked = validate_demand(item)
             except ValidationError:
                 _LOGGER.debug("Invalid demand from module %s", module.module_id)
                 entries.append(Grant(key, False, Reason.INVALID_DEMAND))
@@ -99,11 +114,10 @@ class Arbiter:
 
     def _decide(
         self,
-        module: ConsumerModule,
         entries: Sequence[Demand | Grant],
         now: datetime,
+        max_age: float,
     ) -> list[Grant]:
-        max_age = self.max_age_s(module)
         grants: list[Grant] = []
         for entry in entries:
             if isinstance(entry, Grant):

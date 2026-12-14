@@ -16,3 +16,4 @@ All notable changes to House Mind are documented in this file. The project follo
 - Development tooling configuration (`pyproject.toml`, pinned `requirements-dev.txt`).
 - Repository documentation: `README.md`, `README.fr.md`, `PROVENANCE.md` and this changelog.
 - The minimal arbiter cycle is not scheduled periodically yet; periodic scheduling arrives in lot 1.
+- Known: module setup failure → no retry (`ConfigEntryNotReady` planned for lot 1).
