@@ -67,8 +67,7 @@ function makeHass(
   options: { locale?: unknown; language?: string; lastUpdated?: string } = {},
 ): HomeAssistant {
   return {
-    locale:
-      "locale" in options ? options.locale : { language: "fr", number_format: "comma_decimal" },
+    locale: "locale" in options ? options.locale : { language: "fr" },
     language: options.language,
     states: {
       [ENTITY_ID]: {
@@ -166,6 +165,26 @@ describe("HousemindEnergyCard", () => {
       makeHass(nominalAttributes(), { locale: undefined, language: "fr" }),
     );
     expect(text(fallbackLanguage)).toContain("Énergie");
+    const invalidTag = await render(
+      undefined,
+      makeHass(nominalAttributes(), { locale: { language: "bad_tag" } }),
+    );
+    expect(text(invalidTag)).toContain("2,000 W");
+    expect(text(invalidTag)).toContain("2.1 kW");
+  });
+
+  it("applies dark rail variables from hass.themes.darkMode only", async () => {
+    const lightCard = await render();
+    expect(lightCard.shadowRoot?.querySelector(".dark")).toBeNull();
+    const hass = makeHass();
+    hass.themes = { darkMode: true };
+    const darkCard = await render(undefined, hass);
+    expect(darkCard.shadowRoot?.querySelector(".dark")).not.toBeNull();
+    const styles = String(HousemindEnergyCard.styles);
+    expect(styles).toContain(".dark");
+    expect(styles).toContain("--hm-rail-a");
+    expect(styles).toContain("--hm-rail-b");
+    expect(styles).not.toContain("prefers-color-scheme");
   });
 
   it("renders the narrow layout at 380 px with short labels, hidden power and a show more control", async () => {

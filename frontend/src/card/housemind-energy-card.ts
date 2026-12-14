@@ -7,7 +7,13 @@ import {
   freshnessSeconds,
   isFiniteNumber,
 } from "./format";
-import { getLocale, resolveLanguage, resolveLocaleTag, type Locale } from "../locales";
+import {
+  getLocale,
+  resolveLanguage,
+  resolveNumberFormat,
+  type Locale,
+  type NumberFormatContext,
+} from "../locales";
 import { reasonColorClass } from "./reasons";
 import type {
   CardConfig,
@@ -83,11 +89,9 @@ export class HousemindEnergyCard extends LitElement {
       --hm-rail-b: #8b5cf6;
     }
 
-    @media (prefers-color-scheme: dark) {
-      :host {
-        --hm-rail-a: #fb923c;
-        --hm-rail-b: #a78bfa;
-      }
+    .dark {
+      --hm-rail-a: #fb923c;
+      --hm-rail-b: #a78bfa;
     }
 
     ha-card {
@@ -518,7 +522,7 @@ export class HousemindEnergyCard extends LitElement {
     const fallbackLanguage = this.hass?.language;
     const t = getLocale(locale, fallbackLanguage);
     const language = resolveLanguage(locale, fallbackLanguage);
-    const intlLocale = resolveLocaleTag(locale, fallbackLanguage);
+    const numberFormat = resolveNumberFormat(locale, fallbackLanguage);
     const entityId = this.config.entity || DEFAULT_ENTITY;
     const entity = this.hass?.states?.[entityId];
 
@@ -533,9 +537,10 @@ export class HousemindEnergyCard extends LitElement {
 
     const attrs = (entity.attributes ?? {}) as EnergyPlanAttributes;
     const consumers = cleanConsumers(attrs.consumers);
+    const dark = this.hass?.themes?.darkMode === true;
     return attrs.budget_valid === false
-      ? this.renderSensorsUnavailable(attrs, consumers, t, intlLocale, language)
-      : this.renderNominal(attrs, consumers, t, intlLocale, entity.last_updated);
+      ? this.renderSensorsUnavailable(attrs, consumers, t, numberFormat, language, dark)
+      : this.renderNominal(attrs, consumers, t, numberFormat, entity.last_updated, dark);
   }
 
   private renderShell(content: TemplateResult): TemplateResult {
@@ -546,8 +551,9 @@ export class HousemindEnergyCard extends LitElement {
     attrs: EnergyPlanAttributes,
     consumers: CleanConsumer[],
     t: Locale,
-    intlLocale: string,
+    numberFormat: NumberFormatContext,
     lastUpdated: string | undefined,
+    dark: boolean,
   ): TemplateResult {
     const title = this.config.title ?? t.card.title;
     const sources: EnergySources =
@@ -589,7 +595,7 @@ export class HousemindEnergyCard extends LitElement {
           >${
             isUnavailable
               ? t.card.unavailable
-              : formatKilowatts(sourcesValue(sources, code), intlLocale)
+              : formatKilowatts(sourcesValue(sources, code), numberFormat)
           }</span
         >
       </div>`;
@@ -610,7 +616,7 @@ export class HousemindEnergyCard extends LitElement {
           this.narrow
             ? nothing
             : html`<span class="consumer-power"
-                >${formatWatts(consumerPower(consumer), intlLocale)}</span
+                >${formatWatts(consumerPower(consumer), numberFormat)}</span
               >`
         }
         <span class="reason-chip ${color}">${chipLabel}</span>
@@ -627,14 +633,14 @@ export class HousemindEnergyCard extends LitElement {
         const freed = consumer.powerW !== null && consumer.powerW > 0;
         const suffix = freed
           ? fillTemplate(t.card.preemption_power_suffix, {
-              power: formatWatts(consumer.powerW, intlLocale),
+              power: formatWatts(consumer.powerW, numberFormat),
             })
           : "";
         return html`<div class="banner">${base}${suffix}</div>`;
       });
 
     return this.renderShell(html`
-      <div class="${this.narrow ? "narrow" : ""}">
+      <div class="${this.narrow ? "narrow " : ""}${dark ? "dark" : ""}">
         <div class="header">
           <span class="title">${title}</span>
           <span class="freshness ${stale ? "stale" : ""}">
@@ -645,10 +651,10 @@ export class HousemindEnergyCard extends LitElement {
 
         <div class="balance-label">${t.card.granted_label}</div>
         <div class="balance">
-          <span class="balance-value">${formatKilowatts(grantedTotal, intlLocale)}</span>
+          <span class="balance-value">${formatKilowatts(grantedTotal, numberFormat)}</span>
           <span class="balance-available"
             >${fillTemplate(t.card.available_suffix, {
-              power: formatKilowatts(available, intlLocale),
+              power: formatKilowatts(available, numberFormat),
             })}</span
           >
         </div>
@@ -696,8 +702,9 @@ export class HousemindEnergyCard extends LitElement {
     attrs: EnergyPlanAttributes,
     _consumers: CleanConsumer[],
     t: Locale,
-    intlLocale: string,
+    numberFormat: NumberFormatContext,
     language: string,
+    dark: boolean,
   ): TemplateResult {
     const title = this.config.title ?? t.card.title;
     const sources: EnergySources =
@@ -710,7 +717,7 @@ export class HousemindEnergyCard extends LitElement {
 
     const rows = sourceCodes.map((code) => {
       const isUnavailable = unavailable.has(code);
-      const value = sourceValueLabel(code, sources, intlLocale, isUnavailable, t);
+      const value = sourceValueLabel(code, sources, numberFormat, isUnavailable, t);
       return html`<div class="source-row ${isUnavailable ? "unavailable" : ""}">
         <span class="source-row-label">
           <span class="source-dot ${isUnavailable ? "unavailable" : "available"}"></span>
@@ -736,7 +743,7 @@ export class HousemindEnergyCard extends LitElement {
     }
 
     return this.renderShell(html`
-      <div class="${this.narrow ? "narrow" : ""}">
+      <div class="${this.narrow ? "narrow " : ""}${dark ? "dark" : ""}">
         <div class="header">
           <span class="title">${title}</span>
           <span class="chip sensor-chip"><span class="dot"></span>${t.card.sensor_chip}</span>
@@ -765,7 +772,7 @@ function sourcesValue(sources: EnergySources, code: SourceCode): number | null {
 function sourceValueLabel(
   code: SourceCode,
   sources: EnergySources,
-  intlLocale: string,
+  numberFormat: NumberFormatContext,
   unavailable: boolean,
   t: Locale,
 ): string {
@@ -774,5 +781,5 @@ function sourceValueLabel(
     return `${Math.round(sources.battery_soc)} %`;
   }
   const value = sourcesValue(sources, code);
-  return value === null ? "—" : formatKilowatts(value, intlLocale);
+  return value === null ? "—" : formatKilowatts(value, numberFormat);
 }

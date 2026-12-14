@@ -46,6 +46,7 @@ export interface HassLocale {
 export interface HomeAssistant {
   locale?: HassLocale | string | unknown;
   language?: string;
+  themes?: { darkMode?: boolean; [key: string]: unknown };
   states: Record<string, HassEntityState>;
 }
 

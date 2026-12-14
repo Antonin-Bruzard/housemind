@@ -1,18 +1,40 @@
+import type { NumberFormatContext } from "../locales";
+
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-export function formatWatts(value: number | null | undefined, locale: string): string {
+function formatNumber(
+  value: number,
+  context: NumberFormatContext,
+  options: Intl.NumberFormatOptions,
+): string {
+  const fullOptions: Intl.NumberFormatOptions = {
+    ...options,
+    useGrouping: context.useGrouping,
+  };
+  try {
+    return new Intl.NumberFormat(context.tag, fullOptions).format(value);
+  } catch {
+    return new Intl.NumberFormat("en", fullOptions).format(value);
+  }
+}
+
+export function formatWatts(
+  value: number | null | undefined,
+  context: NumberFormatContext,
+): string {
   if (!isFiniteNumber(value)) return "—";
-  const formatted = Math.round(value).toLocaleString(locale, {
-    maximumFractionDigits: 0,
-  });
+  const formatted = formatNumber(Math.round(value), context, { maximumFractionDigits: 0 });
   return `${formatted} W`;
 }
 
-export function formatKilowatts(value: number | null | undefined, locale: string): string {
+export function formatKilowatts(
+  value: number | null | undefined,
+  context: NumberFormatContext,
+): string {
   if (!isFiniteNumber(value)) return "—";
-  const formatted = (value / 1000).toLocaleString(locale, {
+  const formatted = formatNumber(value / 1000, context, {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
