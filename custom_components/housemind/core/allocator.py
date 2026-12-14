@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
 
@@ -18,7 +18,6 @@ from .validation import (
 
 _LOGGER = logging.getLogger(__name__)
 
-ARBITER_INTERVAL_S = 10.0
 STALE_FACTOR = 3.0
 MAX_INTERVAL_S = 3600.0
 
@@ -26,26 +25,16 @@ MAX_INTERVAL_S = 3600.0
 class Arbiter:
     """Collects demands from registered modules and returns grants per consumer."""
 
-    def __init__(
-        self,
-        *,
-        interval_s: float = ARBITER_INTERVAL_S,
-        module_intervals_s: Mapping[str, float] | None = None,
-    ) -> None:
-        self._interval_s = validate_number(
-            interval_s, minimum=0.0, maximum=MAX_INTERVAL_S, name="interval_s"
-        )
-        self._module_intervals_s = {
-            module_id: validate_number(
-                interval, minimum=0.0, maximum=MAX_INTERVAL_S, name="module interval"
-            )
-            for module_id, interval in (module_intervals_s or {}).items()
-        }
+    def __init__(self) -> None:
         self._last_demands: dict[str, list[Demand]] = {}
 
-    def max_age_s(self, module_id: str) -> float:
-        """Maximum accepted demand age for a module."""
-        interval = self._module_intervals_s.get(module_id, self._interval_s)
+    def max_age_s(self, module: ConsumerModule) -> float:
+        """Maximum accepted demand age for a module, from its own interval."""
+        interval = validate_number(
+            module.interval_s, minimum=0.0, maximum=MAX_INTERVAL_S, name="interval_s"
+        )
+        if interval <= 0:
+            raise ValidationError("interval_s must be greater than zero")
         return STALE_FACTOR * interval
 
     def run_cycle(
@@ -58,13 +47,13 @@ class Arbiter:
         results: dict[str, list[Grant]] = {}
         for module in modules:
             module_id = module.module_id
-            demands = self._collect(module, current)
-            grants = self._decide(module_id, demands, current)
+            entries = self._collect(module, current)
+            grants = self._decide(module, entries, current)
             results[module_id] = grants
             self._apply(module, grants, current)
         return results
 
-    def _collect(self, module: ConsumerModule, now: datetime) -> list[Demand]:
+    def _collect(self, module: ConsumerModule, now: datetime) -> list[Demand | Grant]:
         try:
             raw_demands = list(module.declare(now))
         except Exception:
@@ -74,35 +63,58 @@ class Arbiter:
                 for demand in self._last_demands.get(module.module_id, [])
             ]
 
+        entries: list[Demand | Grant] = []
         valid: list[Demand] = []
         seen: set[str] = set()
         for demand in raw_demands:
+            key = (
+                demand.key
+                if isinstance(demand, Demand)
+                and isinstance(demand.key, str)
+                and demand.key.strip()
+                else None
+            )
+            if key is None:
+                _LOGGER.debug("Ignoring demand without a usable key from module %s", module.module_id)
+                continue
+            if key in seen:
+                _LOGGER.debug("Duplicate demand key from module %s", module.module_id)
+                entries.append(Grant(key, False, Reason.INVALID_DEMAND))
+                continue
+            seen.add(key)
             try:
                 checked = validate_demand(demand)
             except ValidationError:
-                _LOGGER.debug("Ignoring invalid demand from module %s", module.module_id)
+                _LOGGER.debug("Invalid demand from module %s", module.module_id)
+                entries.append(Grant(key, False, Reason.INVALID_DEMAND))
                 continue
             if checked.module != module.module_id:
-                _LOGGER.debug("Ignoring demand with mismatched module id")
+                _LOGGER.debug("Demand with mismatched module id from %s", module.module_id)
+                entries.append(Grant(key, False, Reason.INVALID_DEMAND))
                 continue
-            if checked.key in seen:
-                _LOGGER.debug("Ignoring duplicate demand key from module %s", module.module_id)
-                continue
-            seen.add(checked.key)
             valid.append(checked)
+            entries.append(checked)
         self._last_demands[module.module_id] = valid
-        return valid
+        return entries
 
-    def _decide(self, module_id: str, demands: Sequence[Demand], now: datetime) -> list[Grant]:
-        max_age = self.max_age_s(module_id)
+    def _decide(
+        self,
+        module: ConsumerModule,
+        entries: Sequence[Demand | Grant],
+        now: datetime,
+    ) -> list[Grant]:
+        max_age = self.max_age_s(module)
         grants: list[Grant] = []
-        for demand in demands:
-            if is_stale(demand.declared_at, now, max_age_s=max_age):
-                grants.append(Grant(demand.key, False, Reason.STALE_DEMAND, 0.0, ""))
-            elif not demand.wants_power:
-                grants.append(Grant(demand.key, False, Reason.NO_DEMAND, 0.0, ""))
+        for entry in entries:
+            if isinstance(entry, Grant):
+                grants.append(entry)
+                continue
+            if is_stale(entry.declared_at, now, max_age_s=max_age):
+                grants.append(Grant(entry.key, False, Reason.STALE_DEMAND))
+            elif not entry.wants_power:
+                grants.append(Grant(entry.key, False, Reason.NO_DEMAND))
             else:
-                grants.append(Grant(demand.key, False, Reason.INSUFFICIENT_POWER, 0.0, ""))
+                grants.append(Grant(entry.key, False, Reason.INSUFFICIENT_POWER))
         return grants
 
     def _apply(self, module: ConsumerModule, grants: list[Grant], now: datetime) -> None:

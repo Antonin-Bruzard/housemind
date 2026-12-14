@@ -15,3 +15,4 @@ All notable changes to House Mind are documented in this file. The project follo
 - Tests for the contract, validation, the arbiter cycle, a fake module, architecture rules and the Home Assistant config flow.
 - Development tooling configuration (`pyproject.toml`, pinned `requirements-dev.txt`).
 - Repository documentation: `README.md`, `README.fr.md`, `PROVENANCE.md` and this changelog.
+- The minimal arbiter cycle is not scheduled periodically yet; periodic scheduling arrives in lot 1.

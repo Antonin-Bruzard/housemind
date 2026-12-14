@@ -19,6 +19,7 @@
     "reason_preempted": "Preempted by a higher-priority consumer",
     "reason_sensors_unavailable": "Sensors unavailable",
     "reason_grid_limit": "Grid limit reached",
-    "reason_stale_demand": "Demand is too old"
+    "reason_stale_demand": "Demand is too old",
+    "reason_invalid_demand": "Invalid demand"
   }
 }

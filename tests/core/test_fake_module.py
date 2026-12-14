@@ -14,6 +14,7 @@ NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 async def test_fake_module_lifecycle_and_grants_without_core_changes() -> None:
     module = FakeModule("fake")
     assert isinstance(module, ConsumerModule)
+    assert module.interval_s == 10.0
 
     host = object()
     await module.async_setup(host)

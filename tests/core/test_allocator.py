@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.housemind.core.allocator import ARBITER_INTERVAL_S, Arbiter
-from custom_components.housemind.core.contract import Flexibility, Reason
+from custom_components.housemind.core.allocator import Arbiter
+from custom_components.housemind.core.contract import Demand, Flexibility, Reason
 from custom_components.housemind.core.validation import ValidationError
 from tests.fake_module import FakeModule, make_demand
 
@@ -58,18 +58,22 @@ def test_stale_demand_is_refused_with_stale_reason() -> None:
     assert grants[1].reason is Reason.INSUFFICIENT_POWER
 
 
-def test_stale_threshold_is_three_times_interval() -> None:
-    arbiter = Arbiter(interval_s=10.0)
-    assert arbiter.max_age_s("anything") == 3 * ARBITER_INTERVAL_S
+def test_stale_threshold_is_three_times_module_interval() -> None:
+    arbiter = Arbiter()
+    default_module = FakeModule("fake")
+    slow_module = FakeModule("fake", interval_s=60.0)
+    assert arbiter.max_age_s(default_module) == 30.0
+    assert arbiter.max_age_s(slow_module) == 180.0
 
-    tuned = Arbiter(interval_s=10.0, module_intervals_s={"fake": 60.0})
-    assert tuned.max_age_s("fake") == 180.0
-    assert tuned.max_age_s("other") == 30.0
+    slow_at_31s = make_demand("slow", declared_at=NOW - timedelta(seconds=31))
+    assert arbiter.run_cycle([FakeModule("fake", [slow_at_31s], interval_s=60.0)], NOW)[
+        "fake"
+    ][0].reason is Reason.INSUFFICIENT_POWER
 
     at_limit = make_demand("at_limit", declared_at=NOW - timedelta(seconds=180))
     past_limit = make_demand("past_limit", declared_at=NOW - timedelta(seconds=181))
-    module = FakeModule("fake", [at_limit, past_limit])
-    grants = tuned.run_cycle([module], NOW)["fake"]
+    module = FakeModule("fake", [at_limit, past_limit], interval_s=60.0)
+    grants = arbiter.run_cycle([module], NOW)["fake"]
     assert grants[0].reason is Reason.INSUFFICIENT_POWER
     assert grants[1].reason is Reason.STALE_DEMAND
 
@@ -82,7 +86,9 @@ def test_stale_demand_receives_stale_reason_even_without_wants_power() -> None:
     assert grants[0].reason is Reason.STALE_DEMAND
 
 
-def test_invalid_demand_is_isolated(caplog: pytest.LogCaptureFixture) -> None:
+def test_invalid_demand_with_usable_key_receives_invalid_reason(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     invalid = make_demand("bad", declared_at=NOW, priority=0)
     valid = make_demand("good", declared_at=NOW)
     module = FakeModule("fake", [invalid, valid])
@@ -90,11 +96,38 @@ def test_invalid_demand_is_isolated(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.DEBUG):
         grants = Arbiter().run_cycle([module], NOW)["fake"]
 
-    assert [g.key for g in grants] == ["good"]
-    assert any("invalid demand" in record.message for record in caplog.records)
+    assert [(g.key, g.reason) for g in grants] == [
+        ("bad", Reason.INVALID_DEMAND),
+        ("good", Reason.INSUFFICIENT_POWER),
+    ]
+    assert any("Invalid demand" in record.message for record in caplog.records)
 
 
-def test_mismatched_module_and_duplicate_keys_are_ignored() -> None:
+def test_demand_with_unusable_key_is_ignored() -> None:
+    valid = make_demand("ok", declared_at=NOW)
+    blank_key = make_demand("   ", declared_at=NOW)
+    bad_key = Demand(
+        key=123,  # type: ignore[arg-type]
+        module="fake",
+        priority=10,
+        power_w=100.0,
+        wants_power=True,
+        active=False,
+        flexibility=Flexibility.PREEMPTIBLE,
+        min_on_s=0,
+        min_off_s=0,
+        hysteresis_w=0.0,
+        declared_at=NOW,
+    )
+    non_demand = object()
+    module = FakeModule("fake", [valid, blank_key, bad_key, non_demand])  # type: ignore[list-item]
+
+    grants = Arbiter().run_cycle([module], NOW)["fake"]
+
+    assert [g.key for g in grants] == ["ok"]
+
+
+def test_mismatched_module_and_duplicate_keys_receive_invalid_reason() -> None:
     wrong_module = make_demand("wrong", module="other", declared_at=NOW)
     first = make_demand("dup", declared_at=NOW, power_w=10.0)
     second = make_demand("dup", declared_at=NOW, power_w=20.0)
@@ -102,8 +135,11 @@ def test_mismatched_module_and_duplicate_keys_are_ignored() -> None:
 
     grants = Arbiter().run_cycle([module], NOW)["fake"]
 
-    assert len(grants) == 1
-    assert grants[0].key == "dup"
+    assert [(g.key, g.reason) for g in grants] == [
+        ("wrong", Reason.INVALID_DEMAND),
+        ("dup", Reason.INSUFFICIENT_POWER),
+        ("dup", Reason.INVALID_DEMAND),
+    ]
 
 
 def test_module_exception_does_not_prevent_other_grants(
@@ -161,15 +197,11 @@ def test_apply_exception_is_isolated(caplog: pytest.LogCaptureFixture) -> None:
 
 def test_invalid_arguments_raise() -> None:
     with pytest.raises(ValidationError):
-        Arbiter(interval_s=-1)
-    with pytest.raises(ValidationError):
-        Arbiter(module_intervals_s={"fake": -1})
-    with pytest.raises(ValidationError):
         Arbiter().run_cycle([], datetime(2026, 1, 15, 12, 0))
 
 
-def test_zero_interval_makes_any_positive_age_stale() -> None:
-    demand = make_demand("a", declared_at=NOW - timedelta(seconds=1))
-    module = FakeModule("fake", [demand])
-    grants = Arbiter(interval_s=0).run_cycle([module], NOW)["fake"]
-    assert grants[0].reason is Reason.STALE_DEMAND
+@pytest.mark.parametrize("interval", [0.0, -1.0, float("nan"), float("inf"), 3601.0])
+def test_module_interval_must_be_positive_and_bounded(interval: float) -> None:
+    module = FakeModule("fake", interval_s=interval)
+    with pytest.raises(ValidationError):
+        Arbiter().max_age_s(module)

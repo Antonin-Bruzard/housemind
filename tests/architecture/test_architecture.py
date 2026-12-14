@@ -114,7 +114,6 @@ def test_no_legacy_names_outside_provenance_and_license() -> None:
         "LICENSE",
         "README.md",
         "README.fr.md",
-        "CHANGELOG.md",
         "ARCHITECTURE.md",
         "SECURITY.md",
     }

@@ -44,11 +44,17 @@ class FakeModule:
         module_id: str = "fake",
         demands: list[Demand] | None = None,
         *,
+        interval_s: float = 10.0,
+        fail_setup: bool = False,
+        fail_unload: bool = False,
         fail_declare: bool = False,
         fail_apply: bool = False,
     ) -> None:
         self._module_id = module_id
+        self.interval_s = interval_s
         self.demands = demands or []
+        self.fail_setup = fail_setup
+        self.fail_unload = fail_unload
         self.fail_declare = fail_declare
         self.fail_apply = fail_apply
         self.setup_hosts: list[object] = []
@@ -62,10 +68,14 @@ class FakeModule:
 
     async def async_setup(self, host: object) -> None:
         self.setup_calls += 1
+        if self.fail_setup:
+            raise RuntimeError("setup failed")
         self.setup_hosts.append(host)
 
     async def async_unload(self) -> None:
         self.unload_calls += 1
+        if self.fail_unload:
+            raise RuntimeError("unload failed")
 
     def declare(self, now: datetime) -> list[Demand]:
         if self.fail_declare:

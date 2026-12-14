@@ -33,6 +33,7 @@ def test_reason_codes_are_stable_strings() -> None:
         "sensors_unavailable",
         "grid_limit",
         "stale_demand",
+        "invalid_demand",
     ]
 
 
@@ -53,10 +54,15 @@ def test_demand_fields_and_immutability() -> None:
         demand.power_w = 0.0  # type: ignore[misc]
 
 
-def test_grant_defaults() -> None:
+def test_grant_defaults_and_preempted_by_format() -> None:
     grant = Grant(key="device_a", granted=False, reason=Reason.NO_DEMAND)
     assert grant.reserved_w == 0.0
     assert grant.preempted_by == ""
+    preempted = Grant(
+        key="device_a", granted=False, reason=Reason.PREEMPTED, preempted_by="devices:device_b"
+    )
+    module, key = preempted.preempted_by.split(":", 1)
+    assert (module, key) == ("devices", "device_b")
     with pytest.raises(FrozenInstanceError):
         grant.granted = True  # type: ignore[misc]
 

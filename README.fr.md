@@ -16,8 +16,10 @@ L'intégration a une seule instance de configuration, sans paramètre. Les régl
 
 ## Développement
 
+Nécessite Python 3.14 ; les tests tournent sur Home Assistant 2026.5.0 (le minimum déclaré).
+
 ```sh
-python3.13 -m venv .venv
+python3.14 -m venv .venv
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest --cov=custom_components/housemind --cov-fail-under=95
 .venv/bin/ruff check .

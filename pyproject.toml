@@ -1,5 +1,5 @@
 [tool.ruff]
-target-version = "py313"
+target-version = "py314"
 line-length = 100
 exclude = [".venv", "__pycache__"]
 
@@ -24,7 +24,7 @@ ignore = [
 known-first-party = ["custom_components"]
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.14"
 strict = true
 files = ["custom_components/housemind/core"]
 
