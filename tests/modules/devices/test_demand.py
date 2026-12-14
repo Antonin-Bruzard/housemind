@@ -1,0 +1,165 @@
+"""Demand building tests for the devices module (A7, A21)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from custom_components.housemind.core.contract import Flexibility
+from custom_components.housemind.core.validation import ValidationError
+from custom_components.housemind.modules.devices.logic import (
+    MODULE_ID,
+    DeviceConfig,
+    DeviceState,
+    Override,
+    build_demand,
+)
+
+NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+
+
+def make_config(**overrides: object) -> DeviceConfig:
+    values: dict[str, object] = {
+        "key": "water_heater",
+        "entity_id": "switch.fake_device",
+        "power_w": 2000.0,
+        "priority": 5,
+        "min_on_s": 120,
+        "min_off_s": 300,
+        "hysteresis_w": 150.0,
+        "max_runtime_24h_s": 7200,
+        "manual_grace_s": 900,
+    }
+    values.update(overrides)
+    return DeviceConfig(**values)  # type: ignore[arg-type]
+
+
+def test_build_demand_maps_config_and_state() -> None:
+    demand = build_demand(make_config(), DeviceState(is_on=False), False, NOW)
+    assert demand.key == "water_heater"
+    assert demand.module == MODULE_ID
+    assert demand.priority == 5
+    assert demand.power_w == 2000.0
+    assert demand.wants_power is True
+    assert demand.active is False
+    assert demand.flexibility is Flexibility.PREEMPTIBLE
+    assert demand.min_on_s == 120
+    assert demand.min_off_s == 300
+    assert demand.hysteresis_w == 150.0
+    assert demand.declared_at == NOW
+
+
+def test_measured_power_is_used_only_when_on() -> None:
+    config = make_config()
+    on = build_demand(config, DeviceState(is_on=True, measured_power_w=1750.0), False, NOW)
+    assert on.power_w == 1750.0
+    assert on.active is True
+    off = build_demand(config, DeviceState(is_on=False, measured_power_w=12.0), False, NOW)
+    assert off.power_w == 2000.0
+    assert off.active is False
+
+
+def test_base_flexibility_is_preserved() -> None:
+    demand = build_demand(
+        make_config(base_flexibility=Flexibility.PROTECTED),
+        DeviceState(is_on=True),
+        False,
+        NOW,
+    )
+    assert demand.flexibility is Flexibility.PROTECTED
+
+
+def test_offpeak_forces_device_when_enabled() -> None:
+    demand = build_demand(make_config(), DeviceState(is_on=False), True, NOW)
+    assert demand.flexibility is Flexibility.FORCED
+    assert demand.wants_power is True
+
+
+def test_offpeak_is_ignored_when_device_disabled_it() -> None:
+    demand = build_demand(make_config(offpeak_enabled=False), DeviceState(is_on=False), True, NOW)
+    assert demand.flexibility is Flexibility.PREEMPTIBLE
+
+
+def test_quota_reached_stops_demand() -> None:
+    state = DeviceState(is_on=True, runtime_24h_s=7200.0)
+    demand = build_demand(make_config(), state, False, NOW)
+    assert demand.wants_power is False
+    assert demand.active is True
+
+
+def test_quota_reached_stops_offpeak_demand() -> None:
+    state = DeviceState(is_on=False, runtime_24h_s=7200.0)
+    demand = build_demand(make_config(), state, True, NOW)
+    assert demand.wants_power is False
+    assert demand.flexibility is Flexibility.FORCED
+
+
+def test_quota_zero_is_disabled() -> None:
+    state = DeviceState(is_on=True, runtime_24h_s=86_400.0)
+    demand = build_demand(make_config(max_runtime_24h_s=0), state, False, NOW)
+    assert demand.wants_power is True
+
+
+def test_below_quota_still_wants_power() -> None:
+    state = DeviceState(is_on=True, runtime_24h_s=7199.9)
+    demand = build_demand(make_config(), state, False, NOW)
+    assert demand.wants_power is True
+
+
+def test_manual_override_on_forces_power_even_at_quota() -> None:
+    state = DeviceState(is_on=False, runtime_24h_s=7200.0, override=Override.ON)
+    demand = build_demand(make_config(), state, False, NOW)
+    assert demand.flexibility is Flexibility.FORCED
+    assert demand.wants_power is True
+
+
+def test_manual_override_off_forces_no_power() -> None:
+    state = DeviceState(is_on=True, override=Override.OFF)
+    demand = build_demand(make_config(), state, True, NOW)
+    assert demand.flexibility is Flexibility.FORCED
+    assert demand.wants_power is False
+
+
+def test_manual_override_beats_grace() -> None:
+    state = DeviceState(
+        is_on=False,
+        manual_grace_until=NOW + timedelta(seconds=600),
+        override=Override.ON,
+    )
+    demand = build_demand(make_config(), state, False, NOW)
+    assert demand.flexibility is Flexibility.FORCED
+    assert demand.wants_power is True
+
+
+def test_grace_on_device_is_protected_and_wants_power() -> None:
+    state = DeviceState(is_on=True, manual_grace_until=NOW + timedelta(seconds=600))
+    demand = build_demand(make_config(), state, False, NOW)
+    assert demand.flexibility is Flexibility.PROTECTED
+    assert demand.wants_power is True
+
+
+def test_grace_off_device_is_protected_and_wants_nothing() -> None:
+    state = DeviceState(is_on=False, manual_grace_until=NOW + timedelta(seconds=600))
+    demand = build_demand(make_config(), state, True, NOW)
+    assert demand.flexibility is Flexibility.PROTECTED
+    assert demand.wants_power is False
+
+
+def test_grace_expires_at_its_end_instant() -> None:
+    state = DeviceState(is_on=True, manual_grace_until=NOW)
+    demand = build_demand(make_config(), state, False, NOW)
+    assert demand.flexibility is Flexibility.PREEMPTIBLE
+
+
+def test_build_demand_validates_arguments() -> None:
+    config = make_config()
+    state = DeviceState()
+    with pytest.raises(ValidationError):
+        build_demand("config", state, False, NOW)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        build_demand(config, "state", False, NOW)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        build_demand(config, state, "yes", NOW)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        build_demand(config, state, False, datetime(2026, 1, 15, 12, 0))
