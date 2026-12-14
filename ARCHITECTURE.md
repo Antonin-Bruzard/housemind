@@ -107,7 +107,7 @@ Les règles suivantes reprennent EP (A10, A11, A12, A21 et le planificateur d'or
   Un `protected` ou un `forced` n'est jamais préempté. Après une coupure, `min_off_s` et la stabilisation s'appliquent. Une demande ou une priorité qui oscille ne produit jamais de cycle plus court que les durées minimales (test).
 - **A19** : sûretés du cœur. Origine : EP S13.
   - La limite réseau `grid_max` garde son effet : un accord `forced` qui la ferait dépasser est refusé (`grid_limit`).
-  - Arrêt de sécurité : budget invalide et option activée, les appareils allumés sont coupés (comportement EP). Pour une pièce, budget invalide veut dire pas de surplus, donc retour au planning (A24), jamais une coupure du chauffage en créneau confort.
+  - Arrêt de sécurité : budget invalide et option activée, les appareils allumés sont coupés (comportement EP), sauf tout accord `forced` (forçage manuel ou heures creuses) qui reste servi sauf s'il est refusé pour `grid_limit` (ADR-040). Pour une pièce, budget invalide veut dire pas de surplus, donc retour au planning (A24), jamais une coupure du chauffage en créneau confort.
   - Une demande invalide (non finie, hors bornes) est refusée avec `invalid_demand` ; elle ne fait pas échouer le cycle.
 - **A20** : redémarrage de Home Assistant. Au premier cycle, aucune coupure de préemption et aucune rafale d'allumages ; les durées d'accord sont reconstruites prudemment (détail dans la spec du lot 1). Un redémarrage ne perd pas ce que les modules ont appris (A32).
 
