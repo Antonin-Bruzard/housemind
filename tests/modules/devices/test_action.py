@@ -96,6 +96,19 @@ def test_manual_force_wins_during_grace(override: Override, is_on: bool, expecte
     assert decide_action(make_config(), state, make_grant(not is_on), NOW) is expected
 
 
+@pytest.mark.parametrize(
+    ("is_on", "expected"),
+    [
+        (True, Action.TURN_OFF),
+        (False, Action.NONE),
+    ],
+)
+def test_manual_force_on_respects_grid_limit(is_on: bool, expected: Action) -> None:
+    state = on_state(override=Override.ON) if is_on else DeviceState(override=Override.ON)
+    grant = Grant(key="water_heater", granted=False, reason=Reason.GRID_LIMIT)
+    assert decide_action(make_config(), state, grant, NOW) is expected
+
+
 def test_fail_safe_stop_cuts_during_grace() -> None:
     state = on_state(
         manual_grace_until=NOW + timedelta(seconds=600),

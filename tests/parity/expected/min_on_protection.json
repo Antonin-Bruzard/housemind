@@ -1,0 +1,24 @@
+{
+  "scenario": "min_on_protection",
+  "reference": "EP 1.10.1 commit 8e722eb",
+  "steps": [
+    {
+      "at": "2026-01-15T10:00:00+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    },
+    {
+      "at": "2026-01-15T10:03:20+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    },
+    {
+      "at": "2026-01-15T10:08:20+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    }
+  ]
+}

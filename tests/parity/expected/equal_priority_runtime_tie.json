@@ -1,0 +1,13 @@
+{
+  "scenario": "equal_priority_runtime_tie",
+  "reference": "EP 1.10.1 commit 8e722eb",
+  "steps": [
+    {
+      "at": "2026-01-15T10:00:00+00:00",
+      "decisions": {
+        "device_a": false,
+        "device_b": true
+      }
+    }
+  ]
+}
