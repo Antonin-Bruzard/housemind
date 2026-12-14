@@ -123,3 +123,10 @@ def validate_demand(demand: Any) -> Demand:
     validate_number(demand.hysteresis_w, minimum=0.0, maximum=MAX_POWER_W, name="hysteresis_w")
     validate_timestamp(demand.declared_at, name="declared_at")
     return demand
+
+
+def validate_bool(value: Any, *, name: str = "value") -> bool:
+    """Validate a boolean value."""
+    if not isinstance(value, bool):
+        raise ValidationError(f"{name} must be a boolean")
+    return value
