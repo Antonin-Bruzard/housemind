@@ -6,8 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-import custom_components.housemind.core.contract as contract
-import custom_components.housemind.core.validation as validation
+from .. import contract, validation
 
 #: Sliding runtime window: only the last 24 hours of operation are remembered (S14).
 RUNTIME_WINDOW_S = 24 * 3600

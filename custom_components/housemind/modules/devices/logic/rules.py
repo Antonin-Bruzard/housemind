@@ -5,9 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import datetime, timedelta
 
-import custom_components.housemind.core.contract as contract
-import custom_components.housemind.core.validation as validation
-
+from .. import contract, validation
 from .models import (
     MAX_RUNTIME_SEGMENTS,
     RUNTIME_WINDOW_S,
