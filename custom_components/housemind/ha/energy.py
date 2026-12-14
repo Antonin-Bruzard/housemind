@@ -23,6 +23,7 @@ from ..core.validation import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+_CONVERSION_ERRORS = (TypeError, ValueError)
 
 ENTITY_ID_PATTERN = re.compile(r"^([a-z][a-z0-9_]*)\.([a-z0-9_]+)$")
 POWER_ENTITY_DOMAINS = frozenset({"sensor"})
@@ -216,7 +217,7 @@ def _read_raw(hass: HomeAssistant, entity_id: str | None) -> tuple[float | None,
         return None, timestamp
     try:
         value = float(state.state)
-    except TypeError, ValueError:
+    except _CONVERSION_ERRORS:
         return None, timestamp
     return value, timestamp
 

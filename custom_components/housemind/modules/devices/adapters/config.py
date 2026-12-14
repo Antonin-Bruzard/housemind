@@ -13,6 +13,7 @@ from ....core.validation import ValidationError
 from ..logic import RUNTIME_WINDOW_S, DeviceConfig
 
 _LOGGER = logging.getLogger(__name__)
+_PARSE_ERRORS = (ValidationError, ValueError, TypeError)
 
 CONTROLLABLE_DOMAINS: frozenset[str] = frozenset({"switch", "input_boolean", "light", "fan"})
 MEASURED_ENTITY_DOMAINS: frozenset[str] = frozenset({"sensor"})
@@ -139,7 +140,7 @@ def parse_devices_section(section: object) -> dict[str, DeviceSettings]:
     for key, raw in raw_devices.items():
         try:
             result[key] = parse_device_entry(key, raw)
-        except ValidationError, ValueError, TypeError:
+        except _PARSE_ERRORS:
             label = key if isinstance(key, str) else "?"
             _LOGGER.warning("Ignoring invalid device configuration for key %s", label)
     return result

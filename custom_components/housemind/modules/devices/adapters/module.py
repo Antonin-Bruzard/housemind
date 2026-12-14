@@ -36,6 +36,7 @@ from .config import (
 from .state import load_device_states, serialize_device_state
 
 _LOGGER = logging.getLogger(__name__)
+_CONVERSION_ERRORS = (TypeError, ValueError)
 
 MODULE_ID = "devices"
 INTERVAL_S = 10.0
@@ -325,7 +326,7 @@ class DevicesModule:
             return None
         try:
             value = float(state.state)
-        except TypeError, ValueError:
+        except _CONVERSION_ERRORS:
             return None
         try:
             number = validate_number(

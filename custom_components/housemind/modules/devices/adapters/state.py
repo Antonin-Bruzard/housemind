@@ -10,6 +10,7 @@ from ....core.validation import ValidationError
 from ..logic import DeviceState, Override, RuntimeBucket, RuntimeSegment
 
 _LOGGER = logging.getLogger(__name__)
+_PARSE_ERRORS = (ValidationError, ValueError, TypeError)
 
 
 def _parse_datetime(value: object, field_name: str) -> datetime:
@@ -122,7 +123,7 @@ def load_device_states(keys: list[str], raw_devices: object) -> dict[str, Device
             continue
         try:
             states[key] = parse_device_state(raw)
-        except ValidationError, ValueError, TypeError:
+        except _PARSE_ERRORS:
             _LOGGER.warning("Resetting invalid persisted state for device key %s", key)
             states[key] = DeviceState()
     return states

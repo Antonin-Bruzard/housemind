@@ -37,6 +37,7 @@ from .coordinator import HousemindCoordinator
 from .energy import ENERGY_ENTITY_FIELDS, OFFPEAK_ENTITY_DOMAINS, POWER_ENTITY_DOMAINS
 
 _LOGGER = logging.getLogger(__name__)
+_VALIDATION_ERRORS = (ValidationError, ValueError)
 
 _DEVICE_ENTITY_FIELDS = ("entity_id", "measured_power_entity")
 
@@ -291,7 +292,7 @@ async def websocket_add_device(hass: HomeAssistant, connection: Any, msg: dict[s
         attempts += 1
     try:
         result = await coordinator.async_add_device(key, payload)
-    except ValidationError, ValueError:
+    except _VALIDATION_ERRORS:
         connection.send_error(msg["id"], ERR_INVALID_FORMAT, "Invalid device configuration")
         return
     connection.send_result(msg["id"], {"device": result})
@@ -323,7 +324,7 @@ async def websocket_update_device(
     except KeyError:
         connection.send_error(msg["id"], ERR_NOT_FOUND, "Unknown device")
         return
-    except ValidationError, ValueError:
+    except _VALIDATION_ERRORS:
         connection.send_error(msg["id"], ERR_INVALID_FORMAT, "Invalid device configuration")
         return
     connection.send_result(msg["id"], {"device": result})

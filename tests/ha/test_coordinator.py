@@ -356,6 +356,7 @@ async def test_coordinator_device_and_energy_mutations(
                 "priority": 5,
             },
         )
+        await hass.async_block_till_done()
     finally:
         unsub()
     assert result["key"] == "device_new"
