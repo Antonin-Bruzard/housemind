@@ -38,8 +38,13 @@ def _in_grace(state: DeviceState, now: datetime) -> bool:
     return state.manual_grace_until is not None and now < state.manual_grace_until
 
 
-def _quota_reached(config: DeviceConfig, state: DeviceState) -> bool:
-    return config.max_runtime_24h_s > 0 and state.runtime_24h_s >= float(config.max_runtime_24h_s)
+def deficit_s(config: DeviceConfig, state: DeviceState) -> float:
+    """Remaining runtime needed to reach the 24-hour minimum quota."""
+    _validate_config(config)
+    _validate_state(state)
+    if config.min_runtime_24h_s <= 0:
+        return 0.0
+    return max(0.0, float(config.min_runtime_24h_s) - state.runtime_24h_s)
 
 
 def build_demand(
@@ -65,11 +70,11 @@ def build_demand(
         flexibility = contract.Flexibility.PROTECTED
         wants_power = state.is_on
     else:
-        if offpeak_active and config.offpeak_enabled:
+        if offpeak_active and config.hc_fallback and deficit_s(config, state) > 0:
             flexibility = contract.Flexibility.FORCED
         else:
             flexibility = config.base_flexibility
-        wants_power = not _quota_reached(config, state)
+        wants_power = True
 
     power_w = config.power_w
     if state.is_on and state.measured_power_w is not None:

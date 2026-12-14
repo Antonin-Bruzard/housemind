@@ -11,7 +11,7 @@ All notable changes to House Mind are documented in this file. The project follo
 - Input and value validation in `core/validation.py`: finite numbers, bounds, timestamps and freshness.
 - Minimal arbiter cycle in `core/allocator.py`: collects demands, refuses by default, reports stale demands and isolates module errors.
 - Module registry in `ha/modules.py` (empty in production for lot 0).
-- Pure device logic in `modules/devices/logic/`: validated `DeviceConfig` and `DeviceState`, `Action`, and `build_demand`, `decide_action`, `detect_manual_action`, `update_runtime` with 24-hour sliding runtime, off-peak and manual forcing, manual grace and manual action detection (Energy Priority 1.10.1 semantics).
+- Pure device logic in `modules/devices/logic/`: validated `DeviceConfig` and `DeviceState`, `Action`, and `build_demand`, `decide_action`, `deficit_s`, `detect_manual_action`, `update_runtime` with 24-hour sliding runtime, minimum 24-hour quota, off-peak fallback (`hc_fallback`), manual forcing, manual grace and manual action detection (Energy Priority 1.10.1 semantics).
 - English and French translations, including every reason code.
 - Tests for the contract, validation, the arbiter cycle, a fake module, architecture rules and the Home Assistant config flow.
 - Development tooling configuration (`pyproject.toml`, pinned `requirements-dev.txt`).

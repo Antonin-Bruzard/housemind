@@ -16,6 +16,7 @@ from .rules import (
     MODULE_ID,
     build_demand,
     decide_action,
+    deficit_s,
     detect_manual_action,
     update_runtime,
 )
@@ -32,6 +33,7 @@ __all__ = [
     "RuntimeSegment",
     "build_demand",
     "decide_action",
+    "deficit_s",
     "detect_manual_action",
     "update_runtime",
 ]

@@ -57,8 +57,8 @@ class DeviceConfig:
     min_off_s: int = 60
     hysteresis_w: float = 0.0
     base_flexibility: contract.Flexibility = contract.Flexibility.PREEMPTIBLE
-    offpeak_enabled: bool = True
-    max_runtime_24h_s: int = 0
+    hc_fallback: bool = True
+    min_runtime_24h_s: int = 0
     manual_grace_s: int = 900
 
     def __post_init__(self) -> None:
@@ -84,13 +84,13 @@ class DeviceConfig:
         )
         if not isinstance(self.base_flexibility, contract.Flexibility):
             raise validation.ValidationError("base_flexibility must be a Flexibility value")
-        if not isinstance(self.offpeak_enabled, bool):
-            raise validation.ValidationError("offpeak_enabled must be a boolean")
+        if not isinstance(self.hc_fallback, bool):
+            raise validation.ValidationError("hc_fallback must be a boolean")
         validation.validate_int(
-            self.max_runtime_24h_s,
+            self.min_runtime_24h_s,
             minimum=0,
             maximum=RUNTIME_WINDOW_S,
-            name="max_runtime_24h_s",
+            name="min_runtime_24h_s",
         )
         validation.validate_int(
             self.manual_grace_s, minimum=0, maximum=validation.MAX_DURATION_S, name="manual_grace_s"

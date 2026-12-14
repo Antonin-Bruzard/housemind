@@ -14,6 +14,7 @@ from custom_components.housemind.modules.devices.logic import (
     DeviceState,
     Override,
     build_demand,
+    deficit_s,
 )
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
@@ -28,7 +29,7 @@ def make_config(**overrides: object) -> DeviceConfig:
         "min_on_s": 120,
         "min_off_s": 300,
         "hysteresis_w": 150.0,
-        "max_runtime_24h_s": 7200,
+        "min_runtime_24h_s": 7200,
         "manual_grace_s": 900,
     }
     values.update(overrides)
@@ -70,41 +71,67 @@ def test_base_flexibility_is_preserved() -> None:
     assert demand.flexibility is Flexibility.PROTECTED
 
 
-def test_offpeak_forces_device_when_enabled() -> None:
+def test_offpeak_forces_device_below_quota() -> None:
     demand = build_demand(make_config(), DeviceState(is_on=False), True, NOW)
     assert demand.flexibility is Flexibility.FORCED
     assert demand.wants_power is True
 
 
-def test_offpeak_is_ignored_when_device_disabled_it() -> None:
-    demand = build_demand(make_config(offpeak_enabled=False), DeviceState(is_on=False), True, NOW)
+def test_offpeak_ignored_when_hc_fallback_disabled() -> None:
+    demand = build_demand(make_config(hc_fallback=False), DeviceState(is_on=False), True, NOW)
     assert demand.flexibility is Flexibility.PREEMPTIBLE
 
 
-def test_quota_reached_stops_demand() -> None:
+def test_quota_reached_stops_offpeak_force_but_keeps_surplus_demand() -> None:
+    state = DeviceState(is_on=False, runtime_24h_s=7200.0)
+    demand = build_demand(make_config(), state, True, NOW)
+    assert demand.flexibility is Flexibility.PREEMPTIBLE
+    assert demand.wants_power is True
+
+
+def test_quota_reached_never_caps_surplus_demand() -> None:
     state = DeviceState(is_on=True, runtime_24h_s=7200.0)
     demand = build_demand(make_config(), state, False, NOW)
-    assert demand.wants_power is False
+    assert demand.flexibility is Flexibility.PREEMPTIBLE
+    assert demand.wants_power is True
     assert demand.active is True
 
 
-def test_quota_reached_stops_offpeak_demand() -> None:
-    state = DeviceState(is_on=False, runtime_24h_s=7200.0)
-    demand = build_demand(make_config(), state, True, NOW)
-    assert demand.wants_power is False
-    assert demand.flexibility is Flexibility.FORCED
+def test_offpeak_inactive_is_preemptible_below_quota() -> None:
+    state = DeviceState(is_on=True, runtime_24h_s=7199.9)
+    demand = build_demand(make_config(), state, False, NOW)
+    assert demand.flexibility is Flexibility.PREEMPTIBLE
+    assert demand.wants_power is True
 
 
 def test_quota_zero_is_disabled() -> None:
     state = DeviceState(is_on=True, runtime_24h_s=86_400.0)
-    demand = build_demand(make_config(max_runtime_24h_s=0), state, False, NOW)
+    demand = build_demand(make_config(min_runtime_24h_s=0), state, True, NOW)
+    assert demand.flexibility is Flexibility.PREEMPTIBLE
     assert demand.wants_power is True
 
 
-def test_below_quota_still_wants_power() -> None:
-    state = DeviceState(is_on=True, runtime_24h_s=7199.9)
-    demand = build_demand(make_config(), state, False, NOW)
-    assert demand.wants_power is True
+def test_deficit_s_reports_remaining_minimum_runtime() -> None:
+    config = make_config()
+    assert deficit_s(config, DeviceState(runtime_24h_s=0.0)) == 7200.0
+    assert deficit_s(config, DeviceState(runtime_24h_s=3600.0)) == 3600.0
+    assert deficit_s(config, DeviceState(runtime_24h_s=7199.5)) == 0.5
+    assert deficit_s(config, DeviceState(runtime_24h_s=7200.0)) == 0.0
+    assert deficit_s(config, DeviceState(runtime_24h_s=9000.0)) == 0.0
+
+
+def test_deficit_s_is_zero_when_quota_disabled() -> None:
+    config = make_config(min_runtime_24h_s=0)
+    assert deficit_s(config, DeviceState(runtime_24h_s=0.0)) == 0.0
+
+
+def test_deficit_s_validates_arguments() -> None:
+    config = make_config()
+    state = DeviceState()
+    with pytest.raises(ValidationError):
+        deficit_s("config", state)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        deficit_s(config, "state")  # type: ignore[arg-type]
 
 
 def test_manual_override_on_forces_power_even_at_quota() -> None:
@@ -112,6 +139,13 @@ def test_manual_override_on_forces_power_even_at_quota() -> None:
     demand = build_demand(make_config(), state, False, NOW)
     assert demand.flexibility is Flexibility.FORCED
     assert demand.wants_power is True
+
+
+def test_manual_override_off_beats_offpeak_force() -> None:
+    state = DeviceState(is_on=False, override=Override.OFF)
+    demand = build_demand(make_config(), state, True, NOW)
+    assert demand.flexibility is Flexibility.FORCED
+    assert demand.wants_power is False
 
 
 def test_manual_override_off_forces_no_power() -> None:

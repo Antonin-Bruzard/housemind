@@ -44,8 +44,8 @@ def test_device_config_defaults_are_valid() -> None:
     assert config.min_off_s == 60
     assert config.hysteresis_w == 0.0
     assert config.base_flexibility is Flexibility.PREEMPTIBLE
-    assert config.offpeak_enabled is True
-    assert config.max_runtime_24h_s == 0
+    assert config.hc_fallback is True
+    assert config.min_runtime_24h_s == 0
     assert config.manual_grace_s == 900
 
 
@@ -57,8 +57,8 @@ def test_device_config_accepts_bounds() -> None:
         min_off_s=MAX_DURATION_S,
         hysteresis_w=100_000.0,
         base_flexibility=Flexibility.PROTECTED,
-        offpeak_enabled=False,
-        max_runtime_24h_s=RUNTIME_WINDOW_S,
+        hc_fallback=False,
+        min_runtime_24h_s=RUNTIME_WINDOW_S,
         manual_grace_s=MAX_DURATION_S,
     )
     assert config.priority == 1
@@ -102,15 +102,15 @@ def test_device_config_rejects_bad_flexibility() -> None:
 
 
 @pytest.mark.parametrize("value", [0, 1, "true", None])
-def test_device_config_rejects_bad_offpeak_flag(value: object) -> None:
+def test_device_config_rejects_bad_hc_fallback(value: object) -> None:
     with pytest.raises(ValidationError):
-        make_config(offpeak_enabled=value)
+        make_config(hc_fallback=value)
 
 
 @pytest.mark.parametrize("value", [-1, RUNTIME_WINDOW_S + 1, 1.5, True])
 def test_device_config_rejects_bad_quota(value: object) -> None:
     with pytest.raises(ValidationError):
-        make_config(max_runtime_24h_s=value)
+        make_config(min_runtime_24h_s=value)
 
 
 @pytest.mark.parametrize("value", [-1, MAX_DURATION_S + 1, 60.0, True])
