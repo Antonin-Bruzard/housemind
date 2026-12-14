@@ -130,7 +130,11 @@ def detect_manual_action(
     observed_on: bool,
     now: datetime,
 ) -> DeviceState:
-    """Open a manual grace period when the observed state changed uncommanded."""
+    """Open a manual grace period when the observed state changed uncommanded.
+
+    Call this before ``update_runtime`` so the comparison uses the previous
+    observed state; ``update_runtime`` records the new state afterwards.
+    """
     _validate_config(config)
     _validate_state(state)
     if not isinstance(observed_on, bool):
