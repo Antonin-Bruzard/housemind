@@ -52,9 +52,7 @@ class Arbiter:
                 max_age = self.max_age_s(module)
             except Exception:
                 _LOGGER.exception("Module %s has an invalid interval_s", module_id)
-                grants = [
-                    Grant(entry.key, False, Reason.INVALID_DEMAND) for entry in entries
-                ]
+                grants = [Grant(entry.key, False, Reason.INVALID_DEMAND) for entry in entries]
             else:
                 grants = self._decide(entries, current, max_age)
             results[module_id] = grants
@@ -76,13 +74,13 @@ class Arbiter:
         for demand in raw_demands:
             key = (
                 demand.key
-                if isinstance(demand, Demand)
-                and isinstance(demand.key, str)
-                and demand.key.strip()
+                if isinstance(demand, Demand) and isinstance(demand.key, str) and demand.key.strip()
                 else None
             )
             if key is None:
-                _LOGGER.debug("Ignoring demand without a usable key from module %s", module.module_id)
+                _LOGGER.debug(
+                    "Ignoring demand without a usable key from module %s", module.module_id
+                )
                 continue
             keyed.append((key, demand))
             counts[key] = counts.get(key, 0) + 1

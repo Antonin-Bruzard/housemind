@@ -95,9 +95,12 @@ def test_stale_threshold_is_three_times_module_interval() -> None:
     assert arbiter.max_age_s(slow_module) == 180.0
 
     slow_at_31s = make_demand("slow", declared_at=NOW - timedelta(seconds=31))
-    assert arbiter.run_cycle([FakeModule("fake", [slow_at_31s], interval_s=60.0)], NOW)[
-        "fake"
-    ][0].reason is Reason.INSUFFICIENT_POWER
+    assert (
+        arbiter.run_cycle([FakeModule("fake", [slow_at_31s], interval_s=60.0)], NOW)["fake"][
+            0
+        ].reason
+        is Reason.INSUFFICIENT_POWER
+    )
 
     at_limit = make_demand("at_limit", declared_at=NOW - timedelta(seconds=180))
     past_limit = make_demand("past_limit", declared_at=NOW - timedelta(seconds=181))
@@ -108,9 +111,7 @@ def test_stale_threshold_is_three_times_module_interval() -> None:
 
 
 def test_stale_demand_receives_stale_reason_even_without_wants_power() -> None:
-    stale = make_demand(
-        "old", declared_at=NOW - timedelta(seconds=100), wants_power=False
-    )
+    stale = make_demand("old", declared_at=NOW - timedelta(seconds=100), wants_power=False)
     grants = Arbiter().run_cycle([FakeModule("fake", [stale])], NOW)["fake"]
     assert grants[0].reason is Reason.STALE_DEMAND
 
@@ -199,9 +200,7 @@ def test_module_with_invalid_interval_does_not_block_other_modules(
         ],
         interval_s=0.0,
     )
-    healthy = FakeModule(
-        "healthy", [make_demand("good", module="healthy", declared_at=NOW)]
-    )
+    healthy = FakeModule("healthy", [make_demand("good", module="healthy", declared_at=NOW)])
 
     with caplog.at_level(logging.ERROR):
         results = Arbiter().run_cycle([bad, healthy], NOW)
@@ -227,9 +226,7 @@ def test_interval_s_attribute_error_isolated_to_faulty_module(
             make_demand("bad_b", module="bad", declared_at=NOW, wants_power=False),
         ],
     )
-    healthy = FakeModule(
-        "healthy", [make_demand("good", module="healthy", declared_at=NOW)]
-    )
+    healthy = FakeModule("healthy", [make_demand("good", module="healthy", declared_at=NOW)])
 
     with caplog.at_level(logging.ERROR):
         results = Arbiter().run_cycle([bad, healthy], NOW)
@@ -244,8 +241,7 @@ def test_interval_s_attribute_error_isolated_to_faulty_module(
     ]
     assert healthy.received_grants == [results["healthy"]]
     assert any(
-        "bad" in record.message and "interval_s" in record.message
-        for record in caplog.records
+        "bad" in record.message and "interval_s" in record.message for record in caplog.records
     )
 
 
@@ -253,9 +249,7 @@ def test_module_exception_does_not_prevent_other_grants(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     broken = FakeModule("broken", fail_declare=True)
-    healthy = FakeModule(
-        "healthy", [make_demand("device_a", module="healthy", declared_at=NOW)]
-    )
+    healthy = FakeModule("healthy", [make_demand("device_a", module="healthy", declared_at=NOW)])
     arbiter = Arbiter()
 
     with caplog.at_level(logging.ERROR):
@@ -289,9 +283,7 @@ def test_apply_exception_is_isolated(caplog: pytest.LogCaptureFixture) -> None:
         [make_demand("device_a", module="broken", declared_at=NOW)],
         fail_apply=True,
     )
-    healthy = FakeModule(
-        "healthy", [make_demand("device_b", module="healthy", declared_at=NOW)]
-    )
+    healthy = FakeModule("healthy", [make_demand("device_b", module="healthy", declared_at=NOW)])
 
     with caplog.at_level(logging.ERROR):
         results = Arbiter().run_cycle([broken, healthy], NOW)

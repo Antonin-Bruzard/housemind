@@ -8,10 +8,7 @@ from pathlib import Path
 from custom_components.housemind.core.contract import Reason
 
 TRANSLATIONS = (
-    Path(__file__).resolve().parents[2]
-    / "custom_components"
-    / "housemind"
-    / "translations"
+    Path(__file__).resolve().parents[2] / "custom_components" / "housemind" / "translations"
 )
 STRINGS = TRANSLATIONS.parent / "strings.json"
 

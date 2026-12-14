@@ -23,9 +23,7 @@ class HousemindRuntime:
     modules: list[ConsumerModule]
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry[HousemindRuntime]
-) -> bool:
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[HousemindRuntime]) -> bool:
     """Set up House Mind from a config entry, rolling back started modules on error."""
     modules: list[ConsumerModule] = [module_cls() for module_cls in MODULES]
     started: list[ConsumerModule] = []
@@ -45,9 +43,7 @@ async def async_setup_entry(
     return True
 
 
-async def async_unload_entry(
-    hass: HomeAssistant, entry: ConfigEntry[HousemindRuntime]
-) -> bool:
+async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry[HousemindRuntime]) -> bool:
     """Unload House Mind and every registered module, continuing on module errors."""
     runtime = entry.runtime_data
     for module in reversed(runtime.modules):
