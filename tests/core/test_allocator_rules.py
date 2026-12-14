@@ -8,7 +8,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from custom_components.housemind.core.allocator import Arbiter
-from custom_components.housemind.core.budget import Budget
+from custom_components.housemind.core.budget import (
+    Budget,
+    EnergyConfig,
+    EnergyReadings,
+    compute_budget,
+)
 from custom_components.housemind.core.contract import Flexibility, Grant, Reason
 from custom_components.housemind.core.validation import ValidationError
 from tests.fake_module import FakeModule, make_demand
@@ -1325,3 +1330,38 @@ def test_a18_active_requester_skips_active_target_with_zero_freeable_power() -> 
     assert grants["a_high"].granted is True
     assert grants["b_high"].granted is False
     assert grants["low_active"].granted is False
+
+
+def test_a14_a15_budget_and_allocator_count_active_once() -> None:
+    budget = compute_budget(
+        EnergyConfig(margin_w=0.0),
+        EnergyReadings(
+            solar_w=2000.0,
+            load_w=1500.0,
+            battery_w=None,
+            solar_at=NOW,
+            load_at=NOW,
+        ),
+        active_power_w=1000.0,
+        now=NOW,
+    )
+    arbiter = started_arbiter()
+    module = FakeModule(
+        "fake",
+        [
+            make_demand(
+                "active",
+                power_w=1000.0,
+                active=True,
+                min_on_s=0,
+                declared_at=NOW,
+            ),
+            make_demand("fits", power_w=500.0, min_on_s=0, declared_at=NOW),
+            make_demand("overflow", priority=20, power_w=1.0, declared_at=NOW),
+        ],
+    )
+    grants = grants_by_key(arbiter.run_cycle([module], NOW, budget)["fake"])
+    assert budget.available_w == 1500.0
+    assert grants["active"].granted is True
+    assert grants["fits"].granted is True
+    assert grants["overflow"].granted is False
