@@ -1,0 +1,36 @@
+{
+  "scenario": "min_off_blocks_restart",
+  "reference": "EP 1.10.1 commit 8e722eb",
+  "steps": [
+    {
+      "at": "2026-01-15T10:00:00+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    },
+    {
+      "at": "2026-01-15T10:01:00+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    },
+    {
+      "at": "2026-01-15T10:02:00+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    },
+    {
+      "at": "2026-01-15T10:05:00+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    },
+    {
+      "at": "2026-01-15T10:08:20+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    }
+  ]
+}

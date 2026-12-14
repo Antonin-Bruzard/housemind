@@ -1,0 +1,12 @@
+{
+  "scenario": "restart_no_cut_active",
+  "reference": "EP 1.10.1 commit 8e722eb",
+  "steps": [
+    {
+      "at": "2026-01-15T10:00:00+00:00",
+      "decisions": {
+        "device_1": false
+      }
+    }
+  ]
+}
