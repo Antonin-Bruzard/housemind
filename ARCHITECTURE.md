@@ -117,7 +117,7 @@ Les règles suivantes reprennent EP (A10, A11, A12, A21 et le planificateur d'or
 
 ## Module « pièces » (ex-RM)
 
-- **A22** : périmètre v1 du module : modèle thermique appris (filtre de Kalman) et MPC, planning et consignes, présence, absence et vacances, fenêtre ouverte, groupe compresseur, réveil, mode invité, couplage à l'énergie. Le reste de RM est hors v1 (voir « Objet et périmètre »). Origine : RM.
+- **A22** : périmètre v1 du module : modèle thermique appris (filtre de Kalman) et MPC, planning et consignes, présence, absence et vacances, fenêtre ouverte, groupe compresseur, réveil, mode invité, couplage à l'énergie. Le reste de RM est hors v1 (voir « Objet et périmètre »), liste confirmée par l'utilisateur (ADR-032). Origine : RM.
 - **A23** : le module **pilote directement** l'entité `climate` de chaque pièce (contrôle complet), chaud **et** froid dès le début, avec consignes chaud et froid séparées. Réveil, invité, absence et surplus s'appliquent aux deux. Origine : RM A20, A24, ADR-007, ADR-012.
 - **A24** : couplage à l'énergie pour une pièce couplée. Origine : RM A13, ADR-009 ; reformulé avec le contrat interne :
   - le préchauffage ou pré-refroidissement **appris tourne toujours, même sans surplus**, pour que la pièce soit à la consigne au début du créneau confort. La pièce déclare alors `forced` ;
@@ -134,7 +134,7 @@ Les règles suivantes reprennent EP (A10, A11, A12, A21 et le planificateur d'or
 
 ## Stockage, config flow, entités
 
-- **A31** : domaine `housemind`, **une seule instance**. Le config flow n'a qu'une étape de confirmation ; il crée l'entrée sans paramètre (le `unique_id` de l'entrée est le domaine). Tous les réglages se font dans le panneau (A36), réservé aux admins. Sans réglage, le cœur n'accorde rien (A19). Pas d'import (H3).
+- **A31** : domaine `housemind`, **une seule instance**. Le config flow n'a qu'une étape de confirmation ; il crée l'entrée sans paramètre (le `unique_id` de l'entrée est le domaine). Tous les réglages se font dans le panneau (A36), réservé aux admins. Sans réglage, le cœur n'accorde rien (A19). Pas d'import (H3). Conséquence assumée : pas d'écran de réglage avant le lot 4 ; la QA des lots 1 à 3 passe par les commandes WebSocket, et la ressaisie H3 n'a lieu qu'au lot 5 (ADR-039).
 - **A32** : trois stockages HA `Store`, avec version et migrations testées :
   - `housemind` : configuration (section `energy` du cœur, section `modules.<id>` par module, A13) ;
   - `housemind_state` : état appris et à garder (modèles thermiques, réveil retenu, compteurs de marche sur 24 h) ;
@@ -148,11 +148,11 @@ Les règles suivantes reprennent EP (A10, A11, A12, A21 et le planificateur d'or
   - Un test garde la **liste des suffixes** : en changer un exige un ADR et une migration du registre.
   - Le nettoyage des entités orphelines ne supprime que les `unique_id` `housemind_*` d'un consommateur supprimé.
 - **A34** : pas de code d'import (H3). Les anciennes intégrations ne sont pas lues. Pendant la bascule, une pièce n'est pilotée que par une intégration à la fois : le guide de bascule demande de désactiver l'ancienne avant d'activer la pièce.
-- **A35** : entités publiées par le cœur : budget disponible, charge de base, import réseau, plan. Par appareil : puissance accordée, durée de marche, décision, forçage. Par pièce : l'entité `climate` et, si la pièce est couplée, priorité, demande et accord. Le plan et les attributs ne contiennent que des codes (A10), des puissances et des noms de consommateurs, jamais une présence ni un horaire. Les entités qui exposent un horaire de personne (réveil retenu) sont en catégorie diagnostic et **désactivées par défaut**.
+- **A35** : entités publiées par le cœur : budget disponible, charge de base, import réseau, plan. Par appareil : puissance accordée, durée de marche, décision, forçage. Par pièce : l'entité `climate` et, si la pièce est couplée, priorité, demande et accord. Le plan et les attributs ne contiennent que des codes (A10), des puissances et des noms de consommateurs, jamais une présence ni un horaire. Les entités qui exposent un horaire de personne (réveil retenu) sont en catégorie diagnostic et **désactivées par défaut** (ADR-036).
 
 ## Interface
 
-- **A36** : un seul panneau `housemind` dans la barre latérale, réservé aux admins. Onglets v1 : **Énergie** (appareils, priorités, capteurs d'énergie, réglages du cœur, répartition en direct : budget et accords), **Pièces** (config et état), **Réglages** (mode invité, réglages globaux). Le design Figma précède tout développement d'écran (H5).
+- **A36** : un seul panneau `housemind` dans la barre latérale, réservé aux admins (ADR-035) ; les non-admins pilotent les pièces par les cartes et les entités `climate` (S9). Onglets v1 : **Énergie** (appareils, priorités, capteurs d'énergie, réglages du cœur, répartition en direct : budget et accords), **Pièces** (config et état), **Réglages** (mode invité, réglages globaux). Le design Figma précède tout développement d'écran (H5).
 - **A37** : cartes Lovelace dans un bundle séparé : carte énergie (budget, sources, accords) et carte pièce. Elles lisent les entités et les commandes ouvertes aux non-admins (S9). Elles restent pour les dashboards.
 - **A38** : interface traduite en `en` et `fr` : `strings.json` et `translations/{en,fr}.json` pour HA, `frontend/src/locales/{en,fr}` pour le panneau et les cartes. Un test vérifie que les deux langues ont les mêmes clés et que tout code de raison (A10) est traduit. Aucun texte visible en dur.
 - **A39** : code, commentaires, identifiants, noms de fichiers et messages de commit en **anglais**. Seuls `ARCHITECTURE.md`, `SECURITY.md` et les textes `fr` sont en français.
@@ -204,8 +204,16 @@ Les règles suivantes reprennent EP (A10, A11, A12, A21 et le planificateur d'or
 - **A46** : **parité (H4)**. Avant sa release, chaque module passe des scénarios de référence tirés du projet source, avec des données factices, comparés sortie contre sortie : appareils seuls = décisions EP 1.10.1 ; pièces non couplées = consignes RM sur les scénarios du simulateur. Un écart est une décision, notée dans la PR et dans un ADR, jamais un oubli.
 - **A47** : une PR par changement. Titre au format commit conventionnel (`feat(core): …`). La PR cite les règles `A` et `S` concernées. Review par un agent d'une **autre famille** que l'auteur. QA sur un Home Assistant de test avec des critères d'acceptation écrits, jamais sur le Home Assistant du foyer avant le lot 5. Rien n'est fusionné sans CI verte.
 - **A48** : CI locale `homelab-ci`, **aucun GitHub Actions**. La pipeline est décrite dans le dépôt privé de l'orchestrateur, jamais dans ce dépôt (une PR ne peut pas changer sa propre pipeline). Jobs attendus : tests Python avec couverture ≥ 95 %, `ruff`, `mypy` (strict sur `core/`), contrôles frontend (`tsc`, `eslint`, `prettier`, tests), `hassfest`, contrôle HACS local, test d'architecture (A5), parité de traductions (A38), contrôle de confidentialité (S15), contrôle d'affichage (S8). Le détail est rédigé au lot 0.
-- **A49** : releases en semver depuis `0.1.0`, tag `v<version>`, version unique dans `manifest.json`. HACS en dépôt personnalisé puis, si l'utilisateur le décide, dépôt par défaut. `hacs.json` avec `zip_release`, archive `housemind.zip` construite par `homelab-ci release` depuis le SHA exact dont tous les jobs sont verts, jointe **avant** la publication ; releases non modifiables. Versions : une mineure par lot livré (0.1.0 au lot 1…), `1.0.0` quand la parité est validée sur le Home Assistant du foyer (lot 5). Un `CHANGELOG.md` tenu à chaque release. Version minimale de Home Assistant : celle de la plus exigeante des deux sources (2026.5.0), relevée par ADR seulement.
+- **A49** : releases en semver depuis `0.1.0`, tag `v<version>`, version unique dans `manifest.json`. HACS en dépôt personnalisé puis, si l'utilisateur le décide, dépôt par défaut. `hacs.json` avec `zip_release`, archive `housemind.zip` construite par `homelab-ci release` depuis le SHA exact dont tous les jobs sont verts, jointe **avant** la publication ; releases non modifiables. Versions : une mineure par lot livré (0.1.0 au lot 1…), `1.0.0` quand la parité est validée sur le Home Assistant du foyer (lot 5, ADR-038). Un `CHANGELOG.md` tenu à chaque release. Version minimale de Home Assistant : celle de la plus exigeante des deux sources (2026.5.0), relevée par ADR seulement.
 - **A50** : le code respecte les décisions ci-dessous ; un changement de décision passe par un nouvel ADR. Une règle de cette grille qui gêne se change par PR dédiée à la grille, jamais en passant.
+
+## Compléments validés (2026-12-14)
+
+Règles ajoutées après la validation de la première version des grilles. Les numéros suivent ceux déjà publiés.
+
+- **A51** : plancher hors-gel. Le module pièces garde une **protection hors-gel indépendante** de l'interrupteur de régulation, du mode et du couplage : si la température d'une pièce valide descend sous un plancher réglable (borné, défaut prudent), la pièce est chauffée au minimum nécessaire, même régulation coupée par un non-admin (S28). Ce plancher passe avant le surplus et le planning, sans jamais contourner la fenêtre ouverte ni les protections de l'appareil. Absent du fork RM : nouveau code, test de parité écrit comme **écart décidé** (A46). Livré au lot 2 (ADR-033).
+- **A52** : pas de consommateur « externe » en v1. Le cœur ne lit ni priorité ni demande sur des entités choisies par l'utilisateur : seuls les modules `devices` et `rooms` déclarent des `Demand`. Un chauffage ou une charge hors de ces modules entre dans le budget par la charge de base mesurée. Rouvrir exige un ADR et un nouveau type de module (ADR-034).
+- **A53** : documentation publique (`README.md`, `CHANGELOG.md`, guide de bascule) en **anglais**, avec une version **française** tenue à jour dans le même changement (`*.fr.md`). Les grilles `ARCHITECTURE.md` et `SECURITY.md` restent en français (A39, ADR-037).
 
 ## Découpage en lots
 
@@ -262,5 +270,13 @@ Chaque lot est livrable et testable seul, avec sa release. Un lot ne casse pas l
 | ADR-029 | 2026-12-14 | Durcissements d'entrées et d'affichage de RM repris tels quels, avant toute fonction (S3 à S10, S18, S25, S26). | Repris de RM ADR-018, ADR-019 |
 | ADR-030 | 2026-12-14 | Préemption : moins prioritaires d'abord, retrait des coupures superflues, rien si la coupure ne suffit pas, jamais `protected` ni `forced` (A18). | Repris de EP ADR-005 |
 | ADR-031 | 2026-12-14 | Pièce = consommateur à priorité et demande, opt-in strict ; la priorité vient du module pièces, plus d'entités externes. Remplace EP ADR-002. | Repris de EP ADR-002, ADR-003, adapté |
+| ADR-032 | 2026-12-14 | Hors v1, confirmé : volets, anti-moisissure, qualité d'air, humidité, prix dynamique, page d'analyse de RM ; un ADR par ajout ultérieur (A22). | Validation des grilles, question 1 |
+| ADR-033 | 2026-12-14 | Plancher hors-gel indépendant de l'interrupteur de régulation, livré au lot 2 (A51, S28). | Validation des grilles, question 2 (revue RM, constat bas) |
+| ADR-034 | 2026-12-14 | Pas de consommateur externe par entités en v1 ; seuls `devices` et `rooms` déclarent des demandes (A52). | Validation des grilles, question 3 |
+| ADR-035 | 2026-12-14 | Panneau réservé aux admins ; les non-admins pilotent par les cartes et les entités (A36, S9). | Validation des grilles, question 4 |
+| ADR-036 | 2026-12-14 | Entités de réveil par personne en diagnostic et désactivées par défaut, contrairement à RM (A35). | Validation des grilles, question 5 |
+| ADR-037 | 2026-12-14 | Documentation publique en anglais avec version française ; grilles en français (A53). | Validation des grilles, question 6 |
+| ADR-038 | 2026-12-14 | `1.0.0` = parité validée sur le Home Assistant du foyer, au lot 5 (A49). | Validation des grilles, question 7 |
+| ADR-039 | 2026-12-14 | Réglages uniquement dans le panneau : pas d'écran de réglage avant le lot 4, QA des lots 1 à 3 par WebSocket, ressaisie H3 au lot 5 (A31). | Validation des grilles, question 8 |
 
 Décisions des sources **non reprises** : RM ADR-005, ADR-013, ADR-015 (suivi de l'amont, rythme de fusion, base du fork), RM ADR-001 et EP ADR-001 (couplage par entités, remplacé par ADR-011), EP ADR-004 et ADR-006 (grilles hors de `main`, validation sans essai réel : propres à une PR amont).
