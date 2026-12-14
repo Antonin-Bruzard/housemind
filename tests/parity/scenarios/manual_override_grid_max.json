@@ -1,6 +1,6 @@
 {
   "name": "manual_override_grid_max",
-  "description": "Manual force on is compared with the grid maximum check of the core.",
+  "description": "Manual force on above grid maximum is refused by House Mind while EP turns the device on.",
   "settings": {
     "margin_w": 0.0,
     "hysteresis_w": 0.0,
@@ -29,8 +29,8 @@
       "hc_fallback": true,
       "min_runtime_24h_s": 0,
       "initial": {
-        "is_on": true,
-        "since_s": 300,
+        "is_on": false,
+        "since_s": 9999,
         "past_runtime_s": 0.0
       }
     }
@@ -52,6 +52,13 @@
     }
   ],
   "parity": {
-    "status": "identical"
+    "status": "deviation",
+    "adr": "ADR-040",
+    "note": "grid_max prevails over manual force on; EP turns it on (ADR-040 section 8).",
+    "hm_expected": [
+      {
+        "device_1": false
+      }
+    ]
   }
 }

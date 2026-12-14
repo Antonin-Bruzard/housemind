@@ -33,6 +33,54 @@ from custom_components.housemind.modules.devices.logic import (
 SCENARIOS_DIR = Path(__file__).resolve().parent / "scenarios"
 EXPECTED_DIR = Path(__file__).resolve().parent / "expected"
 
+SUPPORTED_SETTINGS = frozenset(
+    {
+        "margin_w",
+        "hysteresis_w",
+        "soc_min",
+        "allow_discharge",
+        "discharge_cap_w",
+        "battery_use_cap",
+        "mode",
+        "grid_max_w",
+        "fail_safe",
+        "max_age_s",
+        "hc_boost",
+        "hc_ignore_min_times",
+        "settle_s",
+        "manual_grace_s",
+        "battery_charge_positive",
+        "charge_deadband_w",
+        "battery_no_budget_when_charging",
+    }
+)
+FIXED_SETTINGS: dict[str, object] = {
+    "settle_s": 30.0,
+    "hc_boost": True,
+    "hc_ignore_min_times": True,
+    "battery_charge_positive": True,
+    "battery_no_budget_when_charging": True,
+    "charge_deadband_w": 50.0,
+}
+
+
+def _validate_settings(settings: dict[str, Any]) -> None:
+    unknown = set(settings) - SUPPORTED_SETTINGS
+    if unknown:
+        raise ValueError(f"unsupported scenario settings: {sorted(unknown)}")
+    for key, expected in FIXED_SETTINGS.items():
+        if key not in settings:
+            continue
+        value = settings[key]
+        if isinstance(expected, bool):
+            matches = value is expected
+        else:
+            matches = float(value) == float(expected)
+        if not matches:
+            raise ValueError(f"unsupported setting {key}={value!r}; only {expected!r} is supported")
+    if settings.get("mode", "estimated") not in {"estimated", "grid"}:
+        raise ValueError(f"unsupported mode {settings['mode']!r}")
+
 
 class DeviceModule:
     """Minimal consumer module declaring precomputed device demands."""
@@ -181,6 +229,7 @@ def _readings(inputs: dict[str, Any], now: datetime) -> EnergyReadings:
 def replay(scenario: dict[str, Any]) -> list[dict[str, bool]]:
     """Run one scenario through the House Mind arbiter and devices logic."""
     settings = scenario.get("settings", {})
+    _validate_settings(settings)
     devices = scenario["devices"]
     configs = {device["key"]: _device_config(device, settings) for device in devices}
     first_at = _parse_at(scenario["steps"][0]["at"])

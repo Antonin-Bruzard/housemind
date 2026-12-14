@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -43,3 +44,27 @@ def test_scenario_parity(path: Path) -> None:
     assert parity["adr"] == "ADR-040"
     assert hm_decisions == parity["hm_expected"]
     assert hm_decisions != ep_decisions
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("settle_s", 10.0),
+        ("hc_boost", False),
+        ("hc_ignore_min_times", False),
+        ("battery_charge_positive", False),
+        ("charge_deadband_w", 20.0),
+    ],
+)
+def test_replayer_rejects_unsupported_settings(key: str, value: object) -> None:
+    scenario = copy.deepcopy(load_scenario(SCENARIO_PATHS[0]))
+    scenario["settings"][key] = value
+    with pytest.raises(ValueError):
+        replay(scenario)
+
+
+def test_replayer_rejects_unknown_setting() -> None:
+    scenario = copy.deepcopy(load_scenario(SCENARIO_PATHS[0]))
+    scenario["settings"]["unknown_option"] = True
+    with pytest.raises(ValueError):
+        replay(scenario)
