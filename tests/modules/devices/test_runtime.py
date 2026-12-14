@@ -68,10 +68,10 @@ def test_second_on_period_adds_to_counter() -> None:
 
 def test_sliding_window_drops_and_clips_old_segments() -> None:
     state = DeviceState(
-        is_on=False,
+        is_on=True,
         last_change_at=NOW - timedelta(hours=5),
         runtime_segments=(
-            RuntimeSegment(NOW - timedelta(hours=26), NOW - timedelta(hours=24)),
+            RuntimeSegment(NOW - timedelta(hours=27), NOW - timedelta(hours=26)),
             RuntimeSegment(NOW - timedelta(hours=25), NOW - timedelta(hours=23)),
             RuntimeSegment(NOW - timedelta(hours=5), NOW - timedelta(hours=3)),
             RuntimeSegment(NOW - timedelta(hours=2), None),
@@ -92,19 +92,16 @@ def test_segment_ending_exactly_at_window_floor_is_dropped() -> None:
 
 
 def test_future_segment_does_not_count() -> None:
-    state = DeviceState(runtime_segments=(RuntimeSegment(NOW + timedelta(hours=1)),))
+    state = DeviceState(
+        runtime_segments=(RuntimeSegment(NOW + timedelta(hours=1), NOW + timedelta(hours=2)),)
+    )
     result = update_runtime(state, False, NOW)
     assert result.runtime_24h_s == 0.0
 
 
 def test_runtime_is_capped_to_window() -> None:
-    start = NOW - timedelta(seconds=RUNTIME_WINDOW_S)
-    state = DeviceState(
-        runtime_segments=(
-            RuntimeSegment(start, NOW),
-            RuntimeSegment(start, NOW),
-        )
-    )
+    start = NOW - timedelta(seconds=RUNTIME_WINDOW_S, hours=1)
+    state = DeviceState(runtime_segments=(RuntimeSegment(start, NOW),))
     result = update_runtime(state, False, NOW)
     assert result.runtime_24h_s == float(RUNTIME_WINDOW_S)
 
@@ -115,13 +112,13 @@ def test_segments_are_capped_to_maximum_history() -> None:
         RuntimeSegment(
             origin + timedelta(seconds=index * 10), origin + timedelta(seconds=index * 10 + 1)
         )
-        for index in range(501)
+        for index in range(500)
     )
-    state = DeviceState(last_change_at=NOW, runtime_segments=segments)
-    result = update_runtime(state, False, NOW)
+    state = DeviceState(is_on=False, last_change_at=NOW, runtime_segments=segments)
+    result = update_runtime(state, True, NOW)
     assert len(result.runtime_segments) == 500
-    assert result.runtime_segments == segments[-500:]
     assert result.runtime_24h_s == 500.0
+    assert result.runtime_segments[-1] == RuntimeSegment(NOW, None)
 
 
 def test_on_state_without_open_segment_handles_switch_off() -> None:
@@ -132,10 +129,10 @@ def test_on_state_without_open_segment_handles_switch_off() -> None:
     assert result.runtime_24h_s == 0.0
 
 
-def test_on_state_with_closed_last_segment_handles_switch_off() -> None:
+def test_off_state_with_closed_history_keeps_runtime() -> None:
     closed = RuntimeSegment(NOW - timedelta(minutes=10), NOW - timedelta(minutes=5))
     state = DeviceState(
-        is_on=True,
+        is_on=False,
         last_change_at=NOW - timedelta(minutes=1),
         runtime_segments=(closed,),
     )
@@ -152,6 +149,18 @@ def test_update_runtime_preserves_persistent_fields() -> None:
     result = update_runtime(state, True, NOW)
     assert result.override is Override.OFF
     assert result.manual_grace_until == NOW + timedelta(seconds=600)
+
+
+def test_frequent_switching_compacts_without_undercount() -> None:
+    origin = NOW - timedelta(hours=24)
+    state = update_runtime(DeviceState(), False, origin)
+    for index in range(1000):
+        t_on = origin + timedelta(seconds=index * 86.4)
+        state = update_runtime(state, True, t_on)
+        state = update_runtime(state, False, t_on + timedelta(seconds=30))
+    state = update_runtime(state, False, NOW)
+    assert len(state.runtime_segments) <= 500
+    assert abs(state.runtime_24h_s - 30_000.0) <= 1.0
 
 
 def test_update_runtime_validates_arguments() -> None:

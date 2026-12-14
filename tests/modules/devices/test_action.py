@@ -12,6 +12,7 @@ from custom_components.housemind.modules.devices.logic import (
     Action,
     DeviceConfig,
     DeviceState,
+    Override,
     decide_action,
 )
 
@@ -55,6 +56,87 @@ def test_manual_grace_blocks_every_action(granted: bool, is_on: bool) -> None:
 def test_grace_end_instant_allows_actions() -> None:
     state = DeviceState(is_on=False, manual_grace_until=NOW)
     assert decide_action(make_config(), state, make_grant(True), NOW) is Action.TURN_ON
+
+
+@pytest.mark.parametrize(
+    ("override", "is_on", "expected"),
+    [
+        (Override.ON, False, Action.TURN_ON),
+        (Override.ON, True, Action.NONE),
+        (Override.OFF, True, Action.TURN_OFF),
+        (Override.OFF, False, Action.NONE),
+    ],
+)
+def test_manual_force_wins_during_grace(override: Override, is_on: bool, expected: Action) -> None:
+    state = DeviceState(
+        is_on=is_on,
+        override=override,
+        manual_grace_until=NOW + timedelta(seconds=600),
+    )
+    assert decide_action(make_config(), state, make_grant(not is_on), NOW) is expected
+
+
+def test_fail_safe_stop_cuts_during_grace() -> None:
+    state = DeviceState(
+        is_on=True,
+        manual_grace_until=NOW + timedelta(seconds=600),
+    )
+    grant = Grant(key="water_heater", granted=False, reason=Reason.SENSORS_UNAVAILABLE)
+    assert decide_action(make_config(), state, grant, NOW) is Action.TURN_OFF
+
+
+def test_fail_safe_stop_preserves_manual_force_on() -> None:
+    state = DeviceState(
+        is_on=True,
+        override=Override.ON,
+        manual_grace_until=NOW + timedelta(seconds=600),
+    )
+    grant = Grant(key="water_heater", granted=False, reason=Reason.SENSORS_UNAVAILABLE)
+    assert decide_action(make_config(), state, grant, NOW) is Action.NONE
+
+
+def test_non_fail_safe_refusal_keeps_grace() -> None:
+    state = DeviceState(
+        is_on=True,
+        manual_grace_until=NOW + timedelta(seconds=600),
+    )
+    grant = Grant(key="water_heater", granted=False, reason=Reason.INSUFFICIENT_POWER)
+    assert decide_action(make_config(), state, grant, NOW) is Action.NONE
+
+
+def test_recent_command_is_not_resent_on_next_cycle() -> None:
+    state = DeviceState(
+        is_on=False,
+        last_change_at=NOW - timedelta(minutes=5),
+        last_command_at=NOW,
+        last_commanded_on=True,
+    )
+    assert decide_action(make_config(), state, make_grant(True), NOW) is Action.NONE
+    later = NOW + timedelta(seconds=5)
+    assert decide_action(make_config(), state, make_grant(True), later) is Action.NONE
+
+
+def test_new_command_allowed_after_settle_window() -> None:
+    state = DeviceState(
+        is_on=False,
+        last_change_at=NOW - timedelta(minutes=5),
+        last_command_at=NOW,
+        last_commanded_on=True,
+    )
+    after = NOW + timedelta(seconds=30)
+    assert decide_action(make_config(), state, make_grant(True), after) is Action.TURN_ON
+
+
+def test_recent_command_blocks_opposite_command_during_settle() -> None:
+    state = DeviceState(
+        is_on=True,
+        last_command_at=NOW,
+        last_commanded_on=True,
+    )
+    assert (
+        decide_action(make_config(), state, make_grant(False), NOW + timedelta(seconds=10))
+        is Action.NONE
+    )
 
 
 def test_decide_action_validates_arguments() -> None:

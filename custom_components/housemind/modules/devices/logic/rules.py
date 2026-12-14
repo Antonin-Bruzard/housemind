@@ -95,13 +95,27 @@ def build_demand(
     )
 
 
+def _recent_command(state: DeviceState, now: datetime) -> bool:
+    if state.last_command_at is None:
+        return False
+    elapsed = (now - state.last_command_at).total_seconds()
+    return 0.0 <= elapsed < COMMAND_SETTLE_S
+
+
 def decide_action(
     config: DeviceConfig,
     state: DeviceState,
     grant: contract.Grant,
     now: datetime,
 ) -> Action:
-    """Turn a grant into an action, never acting during a manual grace period."""
+    """Turn a grant into an action.
+
+    Manual force (on/off) wins over the manual grace, as in EP. A fail-safe
+    stop (``SENSORS_UNAVAILABLE``) also cuts during a grace unless the device
+    is explicitly forced on. After a command, the settle window keeps the
+    decision at ``NONE`` until the observed state catches up, and the same
+    command is never resent on every cycle.
+    """
     _validate_config(config)
     _validate_state(state)
     if not isinstance(grant, contract.Grant):
@@ -112,11 +126,21 @@ def decide_action(
         raise validation.ValidationError("grant key does not match config key")
     current = validation.validate_timestamp(now, name="now")
 
-    if _in_grace(state, current):
+    fail_safe_stop = grant.reason is contract.Reason.SENSORS_UNAVAILABLE and not grant.granted
+    if state.override is Override.ON:
+        target_on = True
+    elif state.override is Override.OFF:
+        target_on = False
+    else:
+        if _in_grace(state, current) and not fail_safe_stop:
+            return Action.NONE
+        target_on = grant.granted
+
+    if target_on == state.is_on:
         return Action.NONE
-    if grant.granted:
-        return Action.NONE if state.is_on else Action.TURN_ON
-    return Action.TURN_OFF if state.is_on else Action.NONE
+    if _recent_command(state, current):
+        return Action.NONE
+    return Action.TURN_ON if target_on else Action.TURN_OFF
 
 
 def _matches_recent_command(state: DeviceState, now: datetime, observed_on: bool) -> bool:
@@ -161,6 +185,28 @@ def _close_open_segment(segments: list[RuntimeSegment], now: datetime) -> None:
         segments[-1] = RuntimeSegment(segments[-1].start, now)
 
 
+def _compact_segments(segments: list[RuntimeSegment]) -> list[RuntimeSegment]:
+    """Compact the oldest closed segments into one bounded aggregate.
+
+    The aggregate keeps the exact summed runtime and ends at the latest end of
+    the compacted prefix, so the right-packed interval never undercounts the
+    recent 24-hour total and stays disjoint from the kept tail.
+    """
+    tail_count = MAX_RUNTIME_SEGMENTS - 1
+    prefix = segments[: len(segments) - tail_count]
+    tail = segments[len(segments) - tail_count :]
+    total_seconds = 0.0
+    for segment in prefix:
+        end = segment.end if segment.end is not None else segment.start
+        total_seconds += (end - segment.start).total_seconds()
+    last_end = prefix[-1].end if prefix[-1].end is not None else prefix[-1].start
+    merged = RuntimeSegment(
+        last_end - timedelta(seconds=total_seconds),
+        last_end,
+    )
+    return [merged, *tail]
+
+
 def update_runtime(
     state: DeviceState,
     observed_on: bool,
@@ -196,7 +242,7 @@ def update_runtime(
             continue
         kept.append(segment)
     if len(kept) > MAX_RUNTIME_SEGMENTS:
-        kept = kept[-MAX_RUNTIME_SEGMENTS:]
+        kept = _compact_segments(kept)
 
     runtime = 0.0
     for segment in kept:

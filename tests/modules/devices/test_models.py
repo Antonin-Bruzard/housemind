@@ -71,6 +71,20 @@ def test_device_config_rejects_bad_text(field: str, value: object) -> None:
         make_config(**{field: value})
 
 
+@pytest.mark.parametrize(
+    "entity_id",
+    ["switch", "switch.", ".device", "Switch.device", "switch.Fake", "switch.fake device"],
+)
+def test_device_config_rejects_bad_entity_id_format(entity_id: str) -> None:
+    with pytest.raises(ValidationError):
+        make_config(entity_id=entity_id)
+
+
+@pytest.mark.parametrize("entity_id", ["switch.fake_device", "input_boolean.example"])
+def test_device_config_accepts_entity_id_format(entity_id: str) -> None:
+    assert make_config(entity_id=entity_id).entity_id == entity_id
+
+
 @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf, -1.0, 100_000.5, True, "10"])
 def test_device_config_rejects_bad_power(value: object) -> None:
     with pytest.raises(ValidationError):
@@ -144,7 +158,7 @@ def test_device_state_defaults_are_valid() -> None:
 
 
 def test_device_state_accepts_valid_values() -> None:
-    segment = RuntimeSegment(NOW - timedelta(hours=1), NOW)
+    segment = RuntimeSegment(NOW - timedelta(hours=1), None)
     state = DeviceState(
         is_on=True,
         measured_power_w=1234.5,
@@ -191,6 +205,56 @@ def test_device_state_rejects_bad_segments() -> None:
         DeviceState(runtime_segments=[RuntimeSegment(NOW)])  # type: ignore[arg-type]
     with pytest.raises(ValidationError):
         DeviceState(runtime_segments=(object(),))  # type: ignore[arg-type]
+
+
+def test_device_state_rejects_too_many_segments() -> None:
+    segments = tuple(
+        RuntimeSegment(
+            NOW - timedelta(hours=2) + timedelta(seconds=index * 2),
+            NOW - timedelta(hours=2) + timedelta(seconds=index * 2 + 1),
+        )
+        for index in range(501)
+    )
+    with pytest.raises(ValidationError):
+        DeviceState(runtime_segments=segments)
+
+
+def test_device_state_enforces_open_segment_invariants() -> None:
+    with pytest.raises(ValidationError):
+        DeviceState(
+            is_on=False,
+            runtime_segments=(RuntimeSegment(NOW - timedelta(minutes=1), None),),
+        )
+    with pytest.raises(ValidationError):
+        DeviceState(
+            is_on=True,
+            runtime_segments=(RuntimeSegment(NOW - timedelta(minutes=1), NOW),),
+        )
+    with pytest.raises(ValidationError):
+        DeviceState(
+            is_on=True,
+            runtime_segments=(
+                RuntimeSegment(NOW - timedelta(minutes=2), None),
+                RuntimeSegment(NOW - timedelta(minutes=1), NOW),
+            ),
+        )
+
+
+def test_device_state_rejects_unordered_or_overlapping_segments() -> None:
+    with pytest.raises(ValidationError):
+        DeviceState(
+            runtime_segments=(
+                RuntimeSegment(NOW - timedelta(minutes=1), NOW),
+                RuntimeSegment(NOW - timedelta(minutes=2), NOW - timedelta(minutes=1)),
+            )
+        )
+    with pytest.raises(ValidationError):
+        DeviceState(
+            runtime_segments=(
+                RuntimeSegment(NOW - timedelta(minutes=3), NOW - timedelta(minutes=1)),
+                RuntimeSegment(NOW - timedelta(minutes=2), NOW),
+            )
+        )
 
 
 def test_device_state_rejects_bad_override_and_command_flag() -> None:

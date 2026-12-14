@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -12,6 +13,8 @@ from .. import contract, validation
 RUNTIME_WINDOW_S = 24 * 3600
 #: Hard cap on remembered segments to bound persisted state (S14).
 MAX_RUNTIME_SEGMENTS = 500
+#: Home Assistant entity id format: ``<domain>.<object>`` (S5).
+ENTITY_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*\.[a-z0-9_]+$")
 
 
 class Override(StrEnum):
@@ -63,7 +66,9 @@ class DeviceConfig:
 
     def __post_init__(self) -> None:
         validation.validate_text(self.key, name="key")
-        validation.validate_text(self.entity_id, name="entity_id")
+        entity_id = validation.validate_text(self.entity_id, name="entity_id")
+        if not ENTITY_ID_PATTERN.match(entity_id):
+            raise validation.ValidationError("entity_id must match <domain>.<object>")
         validation.validate_number(
             self.power_w, minimum=0.0, maximum=validation.MAX_POWER_W, name="power_w"
         )
@@ -138,11 +143,26 @@ class DeviceState:
         )
         if not isinstance(self.runtime_segments, tuple):
             raise validation.ValidationError("runtime_segments must be a tuple")
-        for segment in self.runtime_segments:
+        if len(self.runtime_segments) > MAX_RUNTIME_SEGMENTS:
+            raise validation.ValidationError("runtime_segments exceeds the maximum length")
+        for index, segment in enumerate(self.runtime_segments):
             if not isinstance(segment, RuntimeSegment):
                 raise validation.ValidationError(
                     "runtime_segments must contain RuntimeSegment values"
                 )
+            if index > 0:
+                previous = self.runtime_segments[index - 1]
+                if previous.end is None or segment.start < previous.end:
+                    raise validation.ValidationError(
+                        "runtime_segments must be ordered and non-overlapping"
+                    )
+            if segment.end is None:
+                if index != len(self.runtime_segments) - 1:
+                    raise validation.ValidationError("only the last segment may be open")
+                if not self.is_on:
+                    raise validation.ValidationError("an open segment requires is_on to be true")
+        if self.is_on and self.runtime_segments and self.runtime_segments[-1].end is not None:
+            raise validation.ValidationError("an on device must end with an open segment")
         if not isinstance(self.override, Override):
             raise validation.ValidationError("override must be an Override value")
         if self.manual_grace_until is not None:
