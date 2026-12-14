@@ -278,5 +278,6 @@ Chaque lot est livrable et testable seul, avec sa release. Un lot ne casse pas l
 | ADR-037 | 2026-12-14 | Documentation publique en anglais avec version française ; grilles en français (A53). | Validation des grilles, question 6 |
 | ADR-038 | 2026-12-14 | `1.0.0` = parité validée sur le Home Assistant du foyer, au lot 5 (A49). | Validation des grilles, question 7 |
 | ADR-039 | 2026-12-14 | Réglages uniquement dans le panneau : pas d'écran de réglage avant le lot 4, QA des lots 1 à 3 par WebSocket, ressaisie H3 au lot 5 (A31). | Validation des grilles, question 8 |
+| ADR-040 | 2026-12-15 | Parité appareils avec EP 1.10.1 : écarts décidés sur la préemption (A18), l'égalité de priorité (A16), l'arrêt de sécurité et le forçage manuel (A19), le compteur 24 h en seaux minute, les écarts de la PR #4 et le redémarrage (A20), gardés par `tests/parity/` (A46). | Lot 1p |
 
 Décisions des sources **non reprises** : RM ADR-005, ADR-013, ADR-015 (suivi de l'amont, rythme de fusion, base du fork), RM ADR-001 et EP ADR-001 (couplage par entités, remplacé par ADR-011), EP ADR-004 et ADR-006 (grilles hors de `main`, validation sans essai réel : propres à une PR amont).

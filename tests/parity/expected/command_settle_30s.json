@@ -1,0 +1,24 @@
+{
+  "scenario": "command_settle_30s",
+  "reference": "EP 1.10.1 commit 8e722eb",
+  "steps": [
+    {
+      "at": "2026-01-15T10:00:00+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    },
+    {
+      "at": "2026-01-15T10:00:10+00:00",
+      "decisions": {
+        "device_1": true
+      }
+    },
+    {
+      "at": "2026-01-15T10:00:50+00:00",
+      "decisions": {
+        "device_1": false
+      }
+    }
+  ]
+}

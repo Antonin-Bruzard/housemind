@@ -111,9 +111,10 @@ def decide_action(
 ) -> Action:
     """Turn a grant into an action.
 
-    Manual force (on/off) wins over the manual grace, as in EP. A fail-safe
-    stop (``SENSORS_UNAVAILABLE``) also cuts during a grace unless the device
-    is explicitly forced on. After a command, the settle window keeps the
+    Manual force (on/off) wins over the manual grace, as in EP, except that
+    ``grid_limit`` prevails over a manual force on (A19). A fail-safe stop
+    (``SENSORS_UNAVAILABLE``) also cuts during a grace unless the device is
+    explicitly forced on. After a command, the settle window keeps the
     decision at ``NONE`` until the observed state catches up, and the same
     command is never resent on every cycle.
     """
@@ -132,7 +133,7 @@ def decide_action(
     # overrides an explicit manual force on.
     fail_safe_stop = grant.reason is contract.Reason.SENSORS_UNAVAILABLE and not grant.granted
     if state.override is Override.ON:
-        target_on = True
+        target_on = grant.granted or grant.reason is not contract.Reason.GRID_LIMIT
     elif state.override is Override.OFF:
         target_on = False
     else:
