@@ -1,0 +1,27 @@
+{
+  "name": "housemind-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "House Mind Lovelace card and panel bundles",
+  "scripts": {
+    "build": "npm run build:card && npm run build:panel",
+    "build:card": "vite build --mode card",
+    "build:panel": "vite build --mode panel",
+    "test": "vitest run",
+    "lint": "eslint src/",
+    "format": "prettier --write src/"
+  },
+  "dependencies": {
+    "lit": "3.3.3"
+  },
+  "devDependencies": {
+    "eslint": "9.39.5",
+    "happy-dom": "20.14.6",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0",
+    "vite": "6.4.6",
+    "vitest": "3.2.7"
+  }
+}
