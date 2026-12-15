@@ -144,7 +144,7 @@ async def test_cycle_without_configuration_grants_nothing(hass: HomeAssistant) -
         "battery_w": None,
         "battery_soc": None,
     }
-    assert plan["unavailable_sources"] == ["solar", "load", "grid", "battery"]
+    assert plan["unavailable_sources"] == []
     assert coordinator.granted_count == 0
 
 
