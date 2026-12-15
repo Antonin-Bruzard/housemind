@@ -16,6 +16,7 @@ All notable changes to House Mind are documented in this file. The project follo
 - Module registry in `ha/modules.py` (empty in production for lot 0).
 - Pure device logic in `modules/devices/logic/`: validated `DeviceConfig` and `DeviceState`, `Action`, and `build_demand`, `decide_action`, `deficit_s`, `detect_manual_action`, `update_runtime` with 24-hour sliding runtime, minimum 24-hour quota, off-peak fallback (`hc_fallback`), manual forcing, manual grace and manual action detection (Energy Priority 1.10.1 semantics).
 - English and French translations, including every reason code.
+- Frontend tooling under `frontend/` (TypeScript strict, Lit, Vite, ESLint, Prettier, Vitest + happy-dom) and the `custom:housemind-energy-card` Lovelace card with English/French locales, narrow layout, preemption banner, sensors-unavailable state and a minimal panel entry placeholder for lot 4 (A35, A37, A38, A40, S8).
 - Tests for the contract, validation, the arbiter cycle, a fake module, architecture rules and the Home Assistant config flow.
 - Development tooling configuration (`pyproject.toml`, pinned `requirements-dev.txt`).
 - Repository documentation: `README.md`, `README.fr.md`, `PROVENANCE.md` and this changelog.
