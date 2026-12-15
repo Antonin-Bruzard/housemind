@@ -1051,6 +1051,112 @@ def test_a20_first_cycle_forced_always_served() -> None:
     assert grant.granted is True
 
 
+def test_a20_invalid_first_cycle_then_valid_keeps_single_turn_on() -> None:
+    arbiter = Arbiter()
+    invalid = make_budget(0.0, valid=False, reason=Reason.SENSORS_UNAVAILABLE)
+    device_specs = [
+        ("first", 1, 600.0),
+        ("second", 2, 600.0),
+        ("third", 3, 600.0),
+    ]
+    module = FakeModule(
+        "fake",
+        [
+            make_demand(key, priority=prio, power_w=power, declared_at=NOW)
+            for key, prio, power in device_specs
+        ],
+    )
+    invalid_grants = grants_by_key(arbiter.run_cycle([module], NOW, invalid)["fake"])
+    assert all(not grant.granted for grant in invalid_grants.values())
+
+    t1 = NOW + timedelta(seconds=10)
+    module.demands = [
+        make_demand(key, priority=prio, power_w=power, declared_at=t1)
+        for key, prio, power in device_specs
+    ]
+    valid_grants = grants_by_key(arbiter.run_cycle([module], t1, make_budget(5000.0))["fake"])
+    assert sum(1 for grant in valid_grants.values() if grant.granted) == 1
+    assert valid_grants["first"].granted is True
+    assert valid_grants["second"].granted is False
+    assert valid_grants["third"].granted is False
+
+    t2 = t1 + timedelta(seconds=10)
+    module.demands = [
+        make_demand(key, priority=prio, power_w=power, declared_at=t2)
+        for key, prio, power in device_specs
+    ]
+    later_grants = grants_by_key(arbiter.run_cycle([module], t2, make_budget(5000.0))["fake"])
+    assert all(grant.granted for grant in later_grants.values())
+
+
+def test_a20_multiple_invalid_cycles_keep_protection() -> None:
+    arbiter = Arbiter()
+    invalid = make_budget(0.0, valid=False, reason=Reason.SENSORS_UNAVAILABLE)
+    module = FakeModule(
+        "fake",
+        [
+            make_demand("first", priority=1, power_w=600.0, declared_at=NOW),
+            make_demand("second", priority=2, power_w=600.0, declared_at=NOW),
+            make_demand("third", priority=3, power_w=600.0, declared_at=NOW),
+        ],
+    )
+    for step in range(3):
+        t = NOW + timedelta(seconds=10 * step)
+        module.demands = [
+            make_demand(key, priority=prio, power_w=600.0, declared_at=t)
+            for key, prio in (("first", 1), ("second", 2), ("third", 3))
+        ]
+        grants = grants_by_key(arbiter.run_cycle([module], t, invalid)["fake"])
+        assert all(not grant.granted for grant in grants.values())
+
+    t_valid = NOW + timedelta(seconds=30)
+    module.demands = [
+        make_demand(key, priority=prio, power_w=600.0, declared_at=t_valid)
+        for key, prio in (("first", 1), ("second", 2), ("third", 3))
+    ]
+    grants = grants_by_key(arbiter.run_cycle([module], t_valid, make_budget(5000.0))["fake"])
+    assert sum(1 for grant in grants.values() if grant.granted) == 1
+    assert grants["first"].granted is True
+
+
+def test_a20_forced_served_while_protection_pending_after_invalid_cycle() -> None:
+    arbiter = Arbiter()
+    invalid = make_budget(0.0, valid=False, reason=Reason.SENSORS_UNAVAILABLE)
+    module = FakeModule(
+        "fake",
+        [
+            make_demand(
+                "forced",
+                priority=1,
+                power_w=1000.0,
+                flexibility=Flexibility.FORCED,
+                declared_at=NOW,
+            ),
+            make_demand("first", priority=2, power_w=600.0, declared_at=NOW),
+            make_demand("second", priority=3, power_w=600.0, declared_at=NOW),
+        ],
+    )
+    arbiter.run_cycle([module], NOW, invalid)
+
+    t1 = NOW + timedelta(seconds=10)
+    module.demands = [
+        make_demand(
+            "forced",
+            priority=1,
+            power_w=1000.0,
+            flexibility=Flexibility.FORCED,
+            declared_at=t1,
+        ),
+        make_demand("first", priority=2, power_w=600.0, declared_at=t1),
+        make_demand("second", priority=3, power_w=600.0, declared_at=t1),
+    ]
+    grants = grants_by_key(arbiter.run_cycle([module], t1, make_budget(5000.0))["fake"])
+    assert grants["forced"].granted is True
+    assert sum(1 for grant in grants.values() if grant.granted) == 2
+    assert grants["first"].granted is True
+    assert grants["second"].granted is False
+
+
 # --- Budget validation and extra branches --------------------------------
 
 

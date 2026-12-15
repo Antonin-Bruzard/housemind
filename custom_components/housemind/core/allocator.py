@@ -228,7 +228,8 @@ class Arbiter:
         for module, _entries, _max_age in collected:
             self._apply(module, results[module.module_id], current)
 
-        self._initialized = True
+        if effective_budget.valid:
+            self._initialized = True
         return results
 
     def _decide_invalid_budget(
