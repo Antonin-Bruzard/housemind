@@ -24,7 +24,7 @@ async def test_setup_unload_and_reload(hass: HomeAssistant) -> None:
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert entry.runtime_data.arbiter is not None
-    assert entry.runtime_data.modules == []
+    assert [module.module_id for module in entry.runtime_data.modules] == ["devices"]
 
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
@@ -81,7 +81,7 @@ async def test_direct_setup_and_unload_entry(hass: HomeAssistant) -> None:
     entry.add_to_hass(hass)
     assert await async_setup_entry(hass, entry)
     assert await async_unload_entry(hass, entry)
-    assert MODULES == []
+    assert [module.__name__ for module in MODULES] == ["DevicesModule"]
 
 
 async def test_setup_rolls_back_started_modules_on_error(
