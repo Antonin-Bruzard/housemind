@@ -117,6 +117,55 @@ def test_entity_id_validation() -> None:
     assert not is_valid_entity_id("sensor." + "a" * 300, {"sensor"})
 
 
+async def test_read_energy_snapshot_unconfigured_sources_are_not_unavailable(
+    hass: HomeAssistant,
+) -> None:
+    settings = EnergySettings()
+    now = dt_util.utcnow()
+    snapshot = read_energy_snapshot(hass, settings, now)
+    assert snapshot.sources == {
+        "solar_w": None,
+        "load_w": None,
+        "grid_w": None,
+        "battery_w": None,
+        "battery_soc": None,
+    }
+    assert snapshot.unavailable_sources == []
+
+
+async def test_read_energy_snapshot_only_configured_sources_are_listed(
+    hass: HomeAssistant,
+) -> None:
+    hass.states.async_set("sensor.example_solar", "unavailable")
+    hass.states.async_set("sensor.example_battery", "unavailable")
+    settings = EnergySettings.from_dict(
+        {
+            "solar_power": "sensor.example_solar",
+            "battery_power": "sensor.example_battery",
+        }
+    )
+    now = dt_util.utcnow()
+    snapshot = read_energy_snapshot(hass, settings, now)
+    assert snapshot.sources == {
+        "solar_w": None,
+        "load_w": None,
+        "grid_w": None,
+        "battery_w": None,
+        "battery_soc": None,
+    }
+    assert snapshot.unavailable_sources == ["solar", "battery"]
+
+
+async def test_read_energy_snapshot_configured_battery_soc_only(hass: HomeAssistant) -> None:
+    hass.states.async_set("sensor.example_soc", "unavailable")
+    settings = EnergySettings.from_dict({"battery_soc": "sensor.example_soc"})
+    now = dt_util.utcnow()
+    snapshot = read_energy_snapshot(hass, settings, now)
+    assert snapshot.sources["battery_w"] is None
+    assert snapshot.sources["battery_soc"] is None
+    assert snapshot.unavailable_sources == ["battery"]
+
+
 async def test_read_energy_snapshot_fresh_values(hass: HomeAssistant) -> None:
     hass.states.async_set("sensor.example_solar", "1500.5")
     hass.states.async_set("sensor.example_load", "800")

@@ -317,13 +317,17 @@ def read_energy_snapshot(
         ),
     }
     unavailable: list[str] = []
-    if sources["solar_w"] is None:
+    if settings.solar_power is not None and sources["solar_w"] is None:
         unavailable.append("solar")
-    if sources["load_w"] is None:
+    if settings.load_power is not None and sources["load_w"] is None:
         unavailable.append("load")
-    if sources["grid_w"] is None:
+    if settings.grid_power is not None and sources["grid_w"] is None:
         unavailable.append("grid")
-    if sources["battery_w"] is None and sources["battery_soc"] is None:
+    if (
+        (settings.battery_power is not None or settings.battery_soc is not None)
+        and sources["battery_w"] is None
+        and sources["battery_soc"] is None
+    ):
         unavailable.append("battery")
     return EnergySnapshot(
         readings=readings,

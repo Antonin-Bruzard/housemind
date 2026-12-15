@@ -121,7 +121,7 @@ async def test_core_entities_without_configuration(hass: HomeAssistant) -> None:
         "battery_w": None,
         "battery_soc": None,
     }
-    assert attributes["unavailable_sources"] == ["solar", "load", "grid", "battery"]
+    assert attributes["unavailable_sources"] == []
     assert attributes["safety_stop_after_s"] == 30.0
     assert hass.states.get("sensor.housemind_energy_available_power").state == "unknown"
     assert hass.states.get("sensor.housemind_energy_base_load").state == "unknown"
