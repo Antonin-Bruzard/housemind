@@ -6,3 +6,7 @@ __pycache__/
 .coverage
 htmlcov/
 .venv/
+frontend/node_modules/
+frontend/coverage/
+custom_components/housemind/frontend/housemind-card.js
+custom_components/housemind/frontend/housemind-panel.js
