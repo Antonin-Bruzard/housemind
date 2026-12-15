@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import voluptuous as vol
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 import custom_components.housemind as housemind
@@ -140,6 +141,9 @@ async def test_admin_flow_configuration_and_plan(
         assert updated["priority"] == 5
         assert updated["manual_grace_s"] == 60
         assert updated["entity_id"] == "switch.device_1"
+        device_entry = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, key)})
+        assert device_entry is not None
+        assert device_entry.name == "Device Renamed"
 
         await hass.async_block_till_done()
         response = await _call(ws, {"type": "housemind/plan/get"})

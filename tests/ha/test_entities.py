@@ -313,6 +313,15 @@ async def test_hot_add_and_remove_devices_with_registry_cleanup(
     added = await coordinator.async_add_device("device_2", SECOND_DEVICE)
     await hass.async_block_till_done()
     assert added["key"] == "device_2"
+    device_registry = dr.async_get(hass)
+    device_two = device_registry.async_get_device(identifiers={(DOMAIN, "device_2")})
+    assert device_two is not None
+    assert device_two.name == "Device 2"
+    await coordinator.async_update_device("device_2", {"name": "Device Two"})
+    await hass.async_block_till_done()
+    device_two = device_registry.async_get_device(identifiers={(DOMAIN, "device_2")})
+    assert device_two is not None
+    assert device_two.name == "Device Two"
     for suffix, domain in (
         ("granted_power", "sensor"),
         ("runtime_today", "sensor"),

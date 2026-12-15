@@ -167,6 +167,7 @@ class DevicesModule:
 
     async def _async_handle_stop(self, event: Event) -> None:
         del event
+        self._cancel_stop_listener = None
         await self._async_flush_state()
 
     async def _async_flush_state(self) -> None:

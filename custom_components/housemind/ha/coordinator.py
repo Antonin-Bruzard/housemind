@@ -10,6 +10,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -264,6 +265,10 @@ class HousemindCoordinator(DataUpdateCoordinator[CycleResult]):
         if module.get_settings(key) is None:
             raise KeyError(key)
         settings = module.update_device(key, changes)
+        device_registry = dr.async_get(self.hass)
+        device_entry = device_registry.async_get_device(identifiers={(DOMAIN, key)})
+        if device_entry is not None:
+            device_registry.async_update_device(device_entry.id, name=settings.name)
         async_dispatcher_send(self.hass, SIGNAL_DEVICES_CHANGED)
         await self.async_refresh()
         return {"key": key, **serialize_device(settings)}

@@ -959,3 +959,17 @@ async def test_measured_power_uses_last_reported_when_stable(
     state = module.get_state("device_1")
     assert state is not None and state.measured_power_w == 500.0
     await module.async_unload()
+
+
+async def test_stop_listener_handle_is_cleared_before_unload(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    hass.states.async_set("switch.device_1", "off")
+    module, _ = await _make_module(hass, {"device_1": VALID_RAW})
+    assert module._cancel_stop_listener is not None
+    with caplog.at_level(logging.ERROR):
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+        await hass.async_block_till_done()
+        assert module._cancel_stop_listener is None
+        await module.async_unload()
+    assert "Unable to remove unknown job listener" not in caplog.text
