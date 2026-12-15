@@ -65,3 +65,5 @@ def test_entity_translations_cover_every_entity_and_option() -> None:
     for option in ("auto", "on", "off"):
         assert en["entity"]["select"]["force"]["state"][option]
         assert fr["entity"]["select"]["force"]["state"][option]
+    assert en["device"]["core"]["name"] == "House Mind"
+    assert fr["device"]["core"]["name"] == "House Mind"

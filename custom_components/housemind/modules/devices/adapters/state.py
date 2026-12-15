@@ -31,7 +31,9 @@ def _parse_optional_datetime(value: object, field_name: str) -> datetime | None:
     return _parse_datetime(value, field_name)
 
 
-def serialize_device_state(state: DeviceState) -> dict[str, Any]:
+def serialize_device_state(
+    state: DeviceState, override_until: datetime | None = None
+) -> dict[str, Any]:
     """Serialize the persisted part of a DeviceState."""
     return {
         "runtime_24h_s": state.runtime_24h_s,
@@ -41,6 +43,7 @@ def serialize_device_state(state: DeviceState) -> dict[str, Any]:
         ],
         "segments": [segment.start.isoformat() for segment in state.runtime_segments],
         "override": state.override.value,
+        "override_until": override_until.isoformat() if override_until is not None else None,
         "manual_grace_until": (
             state.manual_grace_until.isoformat() if state.manual_grace_until is not None else None
         ),
@@ -51,10 +54,11 @@ def serialize_device_state(state: DeviceState) -> dict[str, Any]:
     }
 
 
-def parse_device_state(raw: object) -> DeviceState:
-    """Parse a persisted device state; raise ValidationError on corrupt data."""
+def parse_device_state_with_override(raw: object) -> tuple[DeviceState, datetime | None]:
+    """Parse a persisted state and its bounded override expiry."""
     if not isinstance(raw, dict):
         raise ValidationError("device state must be a mapping")
+    override_until = _parse_optional_datetime(raw.get("override_until"), "override_until")
 
     buckets_raw = raw.get("runtime_buckets", [])
     if not isinstance(buckets_raw, list):
@@ -95,7 +99,7 @@ def parse_device_state(raw: object) -> DeviceState:
     if isinstance(runtime_24h_s, bool) or not isinstance(runtime_24h_s, (int, float)):
         raise ValidationError("runtime_24h_s must be a number")
 
-    return DeviceState(
+    state = DeviceState(
         is_on=bool(segments),
         runtime_24h_s=float(runtime_24h_s),
         runtime_buckets=tuple(buckets),
@@ -107,11 +111,20 @@ def parse_device_state(raw: object) -> DeviceState:
         last_command_at=_parse_optional_datetime(raw.get("last_command_at"), "last_command_at"),
         last_commanded_on=last_commanded_on,
     )
+    return state, override_until
 
 
-def load_device_states(keys: list[str], raw_devices: object) -> dict[str, DeviceState]:
-    """Load persisted states element by element, resetting invalid entries (S4)."""
+def parse_device_state(raw: object) -> DeviceState:
+    """Parse a persisted device state; raise ValidationError on corrupt data."""
+    return parse_device_state_with_override(raw)[0]
+
+
+def load_persisted_states(
+    keys: list[str], raw_devices: object
+) -> tuple[dict[str, DeviceState], dict[str, datetime | None]]:
+    """Load states and override expiries element by element (S4)."""
     states: dict[str, DeviceState] = {}
+    overrides: dict[str, datetime | None] = {}
     if raw_devices is not None and not isinstance(raw_devices, dict):
         _LOGGER.warning("Resetting invalid device state section")
         raw_devices = {}
@@ -120,10 +133,21 @@ def load_device_states(keys: list[str], raw_devices: object) -> dict[str, Device
         raw = raw_map.get(key)
         if raw is None:
             states[key] = DeviceState()
+            overrides[key] = None
             continue
         try:
-            states[key] = parse_device_state(raw)
+            state, override_until = parse_device_state_with_override(raw)
         except _PARSE_ERRORS:
             _LOGGER.warning("Resetting invalid persisted state for device key %s", key)
             states[key] = DeviceState()
+            overrides[key] = None
+            continue
+        states[key] = state
+        overrides[key] = override_until
+    return states, overrides
+
+
+def load_device_states(keys: list[str], raw_devices: object) -> dict[str, DeviceState]:
+    """Load persisted states element by element, resetting invalid entries (S4)."""
+    states, _overrides = load_persisted_states(keys, raw_devices)
     return states

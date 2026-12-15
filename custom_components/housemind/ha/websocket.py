@@ -317,6 +317,9 @@ async def websocket_update_device(
         return
     if not _check_entities(hass, connection, msg, _DEVICE_ENTITY_FIELDS):
         return
+    if coordinator.devices_module is None:
+        connection.send_error(msg["id"], ERR_NOT_FOUND, "Devices module is unavailable")
+        return
     key = msg["key"]
     changes = {name: msg[name] for name in _DEVICE_FIELDS if name in msg}
     try:
@@ -344,6 +347,9 @@ async def websocket_remove_device(
     coordinator = _coordinator(hass, connection, msg)
     if coordinator is None:
         return
+    if coordinator.devices_module is None:
+        connection.send_error(msg["id"], ERR_NOT_FOUND, "Devices module is unavailable")
+        return
     key = msg["key"]
     try:
         await coordinator.async_remove_device(key)
@@ -354,6 +360,7 @@ async def websocket_remove_device(
 
 
 @websocket_command({vol.Required("type"): "housemind/plan/get"})
+@require_admin
 @async_response
 async def websocket_get_plan(hass: HomeAssistant, connection: Any, msg: dict[str, Any]) -> None:
     coordinator = _coordinator(hass, connection, msg)

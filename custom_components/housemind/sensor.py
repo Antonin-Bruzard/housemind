@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .core.contract import Reason
 from .ha import ids
 from .ha.coordinator import HousemindCoordinator
-from .ha.entity import HousemindEntity, setup_dynamic_device_entities
+from .ha.entity import HousemindEntity, device_info_for, setup_dynamic_device_entities
 
 
 async def async_setup_entry(
@@ -108,6 +108,7 @@ class EnergyPlanSensor(HousemindEntity, SensorEntity):
     """Plan contract read by the energy card (1d)."""
 
     _attr_icon = "mdi:chart-donut-variant"
+    _attr_unrecorded_attributes = frozenset({"consumers", "sources"})
 
     def __init__(self, coordinator: HousemindCoordinator) -> None:
         super().__init__(
@@ -133,6 +134,7 @@ class _DeviceSensor(HousemindEntity, SensorEntity):
             unique_id=ids.device_unique_id(key, suffix),
             translation_key=suffix,
             platform_domain="sensor",
+            device_info=device_info_for(coordinator, key),
         )
         self._key = key
 

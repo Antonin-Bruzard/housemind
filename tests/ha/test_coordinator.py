@@ -113,6 +113,18 @@ async def test_cycle_publishes_plan_contract_and_sources(hass: HomeAssistant) ->
             "preempted_by": None,
         }
     ]
+    assert set(plan["consumers"][0]) == {
+        "module",
+        "key",
+        "name",
+        "priority",
+        "flexibility",
+        "power_w",
+        "granted",
+        "reason",
+        "reserved_w",
+        "preempted_by",
+    }
     assert storage.state["devices"]["device_1"]["runtime_24h_s"] == 0.0
 
 

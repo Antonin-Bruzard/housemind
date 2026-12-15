@@ -68,5 +68,10 @@
         }
       }
     }
+  },
+  "device": {
+    "core": {
+      "name": "House Mind"
+    }
   }
 }

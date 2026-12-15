@@ -104,7 +104,6 @@ class HousemindCoordinator(DataUpdateCoordinator[CycleResult]):
         budget = compute_budget(self.energy_settings.config, snapshot.readings, active_power_w, now)
         grants = self.arbiter.run_cycle(self.modules, now, budget)
         plan, granted_count = self._build_plan(budget, snapshot, grants)
-        self.storage.async_delay_save_state()
         return CycleResult(
             budget=budget,
             readings=snapshot.readings,

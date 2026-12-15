@@ -6,10 +6,13 @@ import re
 from typing import Any
 
 import pytest
+import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+import custom_components.housemind as housemind
 from custom_components.housemind.const import DOMAIN
+from custom_components.housemind.ha.websocket import _bounded_number
 
 
 async def _call(ws: Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -193,6 +196,7 @@ async def test_energy_set_partial_merge_and_null_values(
         {"type": "housemind/energy/set", "unknown_field": 1},
         {"type": "housemind/energy/set", "solar_power": "switch.device_1"},
         {"type": "housemind/energy/set", "solar_power": "sensor.does_not_exist"},
+        {"type": "housemind/energy/set", "solar_power": 123},
         {"type": "housemind/energy/set", "offpeak_entity": "sensor.example_solar"},
         {"type": "housemind/energy/set", "mode": "bogus"},
         {"type": "housemind/energy/set", "margin_w": -1},
@@ -260,6 +264,19 @@ async def test_energy_set_partial_merge_and_null_values(
             "name": "",
             "entity_id": "switch.device_2",
             "power_w": 100,
+        },
+        {
+            "type": "housemind/devices/add",
+            "name": 123,
+            "entity_id": "switch.device_2",
+            "power_w": 100,
+        },
+        {
+            "type": "housemind/devices/add",
+            "name": "Device 2",
+            "entity_id": "switch.device_2",
+            "power_w": 100,
+            "priority": "high",
         },
         {
             "type": "housemind/devices/add",
@@ -344,16 +361,12 @@ async def test_non_admin_is_denied_write_and_config_commands(
             },
             {"type": "housemind/devices/update", "key": "abc", "priority": 5},
             {"type": "housemind/devices/remove", "key": "abc"},
+            {"type": "housemind/plan/get"},
         ]
         for payload in denied:
             response = await _call(ws, payload)
             assert response["success"] is False, payload
             assert response["error"]["code"] == "unauthorized", payload
-        allowed = await _call(ws, {"type": "housemind/plan/get"})
-        assert allowed["success"] is True
-        assert "consumers" in allowed["result"]
-        assert "presence" not in allowed["result"]
-        assert "schedule" not in allowed["result"]
     finally:
         await ws.close()
 
@@ -373,9 +386,24 @@ async def test_websocket_commands_when_not_loaded(
     await hass.async_block_till_done()
     ws = await hass_ws_client(hass, hass_access_token)
     try:
-        response = await _call(ws, {"type": "housemind/plan/get"})
-        assert response["success"] is False
-        assert response["error"]["code"] == "not_found"
+        payloads = [
+            {"type": "housemind/config/get"},
+            {"type": "housemind/energy/set", "margin_w": 50},
+            {"type": "housemind/devices/list"},
+            {
+                "type": "housemind/devices/add",
+                "name": "Device 2",
+                "entity_id": "switch.device_1",
+                "power_w": 100,
+            },
+            {"type": "housemind/devices/update", "key": "abc", "priority": 5},
+            {"type": "housemind/devices/remove", "key": "abc"},
+            {"type": "housemind/plan/get"},
+        ]
+        for payload in payloads:
+            response = await _call(ws, payload)
+            assert response["success"] is False, payload
+            assert response["error"]["code"] == "not_found", payload
     finally:
         await ws.close()
 
@@ -392,8 +420,134 @@ async def test_non_admin_plan_get_before_configuration(
     ws = await hass_ws_client(hass, hass_read_only_access_token)
     try:
         response = await _call(ws, {"type": "housemind/plan/get"})
+        assert response["success"] is False
+        assert response["error"]["code"] == "unauthorized"
+    finally:
+        await ws.close()
+
+
+def test_bounded_number_rejects_non_finite() -> None:
+    with pytest.raises(vol.Invalid):
+        _bounded_number(0, 1000)(float("nan"))
+    with pytest.raises(vol.Invalid):
+        _bounded_number(0, 1000)(float("inf"))
+    assert _bounded_number(0, 1000)(5) == 5.0
+
+
+async def test_commands_without_devices_module(
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    hass_access_token: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(housemind, "MODULES", [])
+    await _setup(hass)
+    ws = await hass_ws_client(hass, hass_access_token)
+    try:
+        response = await _call(ws, {"type": "housemind/config/get"})
         assert response["success"] is True
-        assert response["result"]["consumers"] == []
-        assert response["result"]["budget_valid"] is False
+        assert response["result"]["devices"] == []
+        response = await _call(ws, {"type": "housemind/devices/list"})
+        assert response["result"] == {"devices": []}
+        for payload in (
+            {
+                "type": "housemind/devices/add",
+                "name": "Device 2",
+                "entity_id": "switch.device_2",
+                "power_w": 100,
+            },
+            {"type": "housemind/devices/update", "key": "abc", "priority": 5},
+            {"type": "housemind/devices/remove", "key": "abc"},
+        ):
+            response = await _call(ws, payload)
+            assert response["success"] is False
+            assert response["error"]["code"] == "not_found"
+    finally:
+        await ws.close()
+
+
+async def test_add_key_retry_and_validation_errors(
+    hass: HomeAssistant,
+    hass_ws_client: Any,
+    hass_access_token: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await _setup(hass)
+    ws = await hass_ws_client(hass, hass_access_token)
+    try:
+        response = await _call(
+            ws,
+            {
+                "type": "housemind/devices/add",
+                "name": "Device 1",
+                "entity_id": "switch.device_1",
+                "power_w": 100,
+            },
+        )
+        assert response["success"] is True
+        first_key = response["result"]["device"]["key"]
+
+        keys = iter([first_key, "freshkey123", "freshkey456"])
+        monkeypatch.setattr(
+            "custom_components.housemind.ha.websocket.ids.generate_key",
+            lambda: next(keys),
+        )
+        response = await _call(
+            ws,
+            {
+                "type": "housemind/devices/add",
+                "name": "Device 2",
+                "entity_id": "switch.device_2",
+                "power_w": 100,
+            },
+        )
+        assert response["success"] is True
+        second_key = response["result"]["device"]["key"]
+        assert second_key == "freshkey123"
+
+        response = await _call(
+            ws,
+            {
+                "type": "housemind/devices/add",
+                "name": "Device 3",
+                "entity_id": "switch.device_1",
+                "power_w": 100,
+            },
+        )
+        assert response["success"] is False
+        assert response["error"]["code"] == "invalid_format"
+
+        response = await _call(
+            ws,
+            {
+                "type": "housemind/devices/update",
+                "key": second_key,
+                "entity_id": "switch.device_1",
+            },
+        )
+        assert response["success"] is False
+        assert response["error"]["code"] == "invalid_format"
+
+        response = await _call(
+            ws,
+            {
+                "type": "housemind/devices/update",
+                "key": second_key,
+                "measured_power_entity": "sensor.missing_measured",
+            },
+        )
+        assert response["success"] is False
+        assert response["error"]["code"] == "invalid_format"
+
+        response = await _call(
+            ws,
+            {
+                "type": "housemind/devices/update",
+                "key": second_key,
+                "priority": 7,
+            },
+        )
+        assert response["success"] is True
+        assert response["result"]["device"]["priority"] == 7
     finally:
         await ws.close()

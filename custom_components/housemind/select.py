@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .ha import ids
 from .ha.coordinator import HousemindCoordinator
-from .ha.entity import HousemindEntity, setup_dynamic_device_entities
+from .ha.entity import HousemindEntity, device_info_for, setup_dynamic_device_entities
 from .modules.devices.logic import Override
 
 _LOGGER = logging.getLogger(__name__)
@@ -48,6 +48,7 @@ class DeviceForceSelect(HousemindEntity, SelectEntity):
             unique_id=ids.device_unique_id(key, "force"),
             translation_key="force",
             platform_domain="select",
+            device_info=device_info_for(coordinator, key),
         )
         self._key = key
 

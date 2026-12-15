@@ -21,6 +21,7 @@ MEASURED_ENTITY_DOMAINS: frozenset[str] = frozenset({"sensor"})
 ENTITY_ID_PATTERN = re.compile(r"^([a-z][a-z0-9_]*)\.([a-z0-9_]+)$")
 KEY_PATTERN = re.compile(r"^[a-z0-9_]{1,64}$")
 NAME_MAX_LENGTH = 100
+MAX_DEVICES = 50
 
 DEFAULT_PRIORITY = 50
 DEFAULT_MIN_ON_S = 60
@@ -123,26 +124,53 @@ def serialize_device(settings: DeviceSettings) -> dict[str, Any]:
     }
 
 
-def parse_devices_section(section: object) -> dict[str, DeviceSettings]:
-    """Load the devices section element by element, dropping invalid entries (S4)."""
+def parse_devices_section_with_invalid(
+    section: object,
+) -> tuple[dict[str, DeviceSettings], list[str]]:
+    """Load the devices section element by element, tracking dropped keys (S4)."""
     result: dict[str, DeviceSettings] = {}
+    dropped: list[str] = []
     if section is None:
-        return result
+        return result, dropped
     if not isinstance(section, dict):
         _LOGGER.warning("Resetting invalid devices configuration section")
-        return result
+        return result, dropped
     raw_devices = section.get("devices")
     if raw_devices is None:
-        return result
+        return result, dropped
     if not isinstance(raw_devices, dict):
         _LOGGER.warning("Resetting invalid devices configuration section")
-        return result
+        return result, dropped
+    seen_entities: set[str] = set()
     for key, raw in raw_devices.items():
+        label = key if isinstance(key, str) else "?"
+        if len(result) >= MAX_DEVICES:
+            _LOGGER.warning("Ignoring device configuration above the limit for key %s", label)
+            if isinstance(key, str):
+                dropped.append(key)
+            continue
         try:
-            result[key] = parse_device_entry(key, raw)
+            settings = parse_device_entry(key, raw)
         except _PARSE_ERRORS:
-            label = key if isinstance(key, str) else "?"
             _LOGGER.warning("Ignoring invalid device configuration for key %s", label)
+            if isinstance(key, str):
+                dropped.append(key)
+            continue
+        if settings.config.entity_id in seen_entities:
+            _LOGGER.warning(
+                "Ignoring device configuration with duplicate entity_id for key %s", label
+            )
+            if isinstance(key, str):
+                dropped.append(key)
+            continue
+        seen_entities.add(settings.config.entity_id)
+        result[key] = settings
+    return result, dropped
+
+
+def parse_devices_section(section: object) -> dict[str, DeviceSettings]:
+    """Load the devices section element by element, dropping invalid entries (S4)."""
+    result, _dropped = parse_devices_section_with_invalid(section)
     return result
 
 

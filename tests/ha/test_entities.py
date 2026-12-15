@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -23,6 +24,8 @@ from custom_components.housemind.ha.card import (
     async_register_card,
     card_path,
 )
+from custom_components.housemind.ha.entity import CORE_DEVICE_IDENTIFIER
+from custom_components.housemind.sensor import EnergyPlanSensor
 
 GOOD_DEVICE: dict[str, Any] = {
     "name": "Device 1",
@@ -198,6 +201,29 @@ async def test_device_entities_and_select_force(
     assert force_state is not None and force_state.state == "auto"
     assert calls[-1] == ("homeassistant", "turn_on", "switch.device_1")
 
+    device_registry = dr.async_get(hass)
+    core_device = device_registry.async_get_device(identifiers={(DOMAIN, CORE_DEVICE_IDENTIFIER)})
+    assert core_device is not None
+    assert core_device.name == "House Mind"
+    appliance_device = device_registry.async_get_device(identifiers={(DOMAIN, key)})
+    assert appliance_device is not None
+    assert appliance_device.name == "Device 1"
+    plan_entity = hass.data["sensor"].get_entity("sensor.housemind_energy_plan")
+    assert plan_entity is not None
+    assert plan_entity.has_entity_name is True
+    assert plan_entity.translation_key == "plan"
+    decision_entity = hass.data["sensor"].get_entity("sensor.housemind_devices_device_1_decision")
+    assert decision_entity is not None
+    assert decision_entity.has_entity_name is True
+    assert decision_entity.translation_key == "decision"
+    force_entity = hass.data["select"].get_entity("select.housemind_devices_device_1_force")
+    assert force_entity is not None
+    assert force_entity.has_entity_name is True
+    assert force_entity.translation_key == "force"
+    assert EnergyPlanSensor._attr_unrecorded_attributes == frozenset({"consumers", "sources"})
+    assert plan_state.attributes["friendly_name"] == "House Mind Energy plan"
+    assert decision_state.attributes["friendly_name"] == "Device 1 Decision"
+
     force_entity_id = "select.housemind_devices_device_1_force"
     await hass.services.async_call(
         "select",
@@ -209,6 +235,7 @@ async def test_device_entities_and_select_force(
     assert hass.states.get(force_entity_id).state == "on"
     coordinator = hass.data[DOMAIN].coordinator
     assert coordinator.get_device_state(key).override.value == "on"
+    assert hass.data[DOMAIN].storage.state["devices"][key]["override_until"] is not None
     forced_plan = hass.states.get("sensor.housemind_energy_plan")
     assert forced_plan is not None
     assert forced_plan.attributes["consumers"][0]["flexibility"] == "forced"
@@ -328,6 +355,9 @@ async def test_hot_add_and_remove_devices_with_registry_cleanup(
     assert hass.states.get("sensor.housemind_energy_plan").attributes["consumers"][0]["key"] == (
         "device_1"
     )
+    device_registry = dr.async_get(hass)
+    assert device_registry.async_get_device(identifiers={(DOMAIN, "device_2")}) is None
+    assert device_registry.async_get_device(identifiers={(DOMAIN, "device_1")}) is not None
 
 
 async def test_invalid_device_is_dropped_and_rest_kept(
@@ -408,6 +438,7 @@ async def test_persisted_runtime_and_override_survive_reload(
                     "runtime_buckets": buckets,
                     "segments": [],
                     "override": "on",
+                    "override_until": (dt_util.utcnow() + timedelta(hours=1)).isoformat(),
                     "manual_grace_until": None,
                     "last_command_at": None,
                     "last_commanded_on": None,
@@ -488,3 +519,64 @@ async def test_card_is_not_registered_at_setup_when_missing(
     await _setup(hass)
     assert not hass.data.get("housemind_card_registered")
     assert "lovelace" not in hass.config.components
+
+
+async def test_invalid_device_entities_removed_from_registry_at_load(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    registry = er.async_get(hass)
+    for suffix, domain in (
+        ("granted_power", "sensor"),
+        ("runtime_today", "sensor"),
+        ("decision", "sensor"),
+        ("force", "select"),
+    ):
+        unique_id = ids.device_unique_id("orphan", suffix)
+        registry.async_get_or_create(
+            domain,
+            DOMAIN,
+            unique_id,
+            suggested_object_id=unique_id,
+        )
+    registry.async_get_or_create(
+        "sensor",
+        "other_domain",
+        "other_unique",
+        suggested_object_id="other",
+    )
+    hass.states.async_set("switch.device_1", "off")
+    _put_config(
+        hass_storage,
+        {
+            "energy": {},
+            "modules": {
+                "devices": {
+                    "devices": {
+                        "device_1": GOOD_DEVICE,
+                        "orphan": {
+                            "name": "Broken",
+                            "entity_id": "sensor.not_controllable",
+                            "power_w": 100,
+                        },
+                    }
+                }
+            },
+        },
+    )
+    with caplog.at_level(logging.WARNING):
+        await _setup(hass)
+    assert "Ignoring invalid device configuration for key orphan" in caplog.text
+    for suffix, domain in (
+        ("granted_power", "sensor"),
+        ("runtime_today", "sensor"),
+        ("decision", "sensor"),
+        ("force", "select"),
+    ):
+        assert (
+            registry.async_get_entity_id(domain, DOMAIN, ids.device_unique_id("orphan", suffix))
+            is None
+        )
+    assert registry.async_get_entity_id("sensor", "other_domain", "other_unique") is not None
+    assert hass.states.get("sensor.housemind_devices_device_1_granted_power") is not None

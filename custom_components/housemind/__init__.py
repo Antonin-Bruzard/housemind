@@ -14,6 +14,7 @@ from .core.allocator import Arbiter
 from .core.contract import ConsumerModule
 from .ha.card import async_register_card
 from .ha.coordinator import HousemindCoordinator
+from .ha.entity import remove_device_entities_from_registry
 from .ha.modules import MODULES
 from .ha.storage import HousemindStorage
 from .ha.websocket import async_register_websocket_commands
@@ -70,6 +71,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry[HousemindRun
                 _LOGGER.exception("Module %s failed to unload during rollback", module.module_id)
         hass.data.pop(DOMAIN, None)
         return False
+
+    for module in modules:
+        dropped_getter = getattr(module, "dropped_device_keys", None)
+        if callable(dropped_getter):
+            for key in dropped_getter():
+                remove_device_entities_from_registry(hass, key)
 
     entry.runtime_data = runtime
     async_register_websocket_commands(hass)

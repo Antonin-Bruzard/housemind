@@ -1,14 +1,23 @@
-"""Home Assistant adapter for the devices consumer module (A12, A21)."""
+"""Home Assistant adapter for the devices consumer module (A12, A21, S5)."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol, cast
 
-from homeassistant.const import ATTR_ENTITY_ID, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
+from homeassistant.core import Event, HomeAssistant, State
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
 
 from ....core.contract import Demand, Grant
 from ....core.validation import (
@@ -27,13 +36,14 @@ from ..logic import (
     update_runtime,
 )
 from .config import (
+    MAX_DEVICES,
     DeviceSettings,
     parse_device_entry,
-    parse_devices_section,
+    parse_devices_section_with_invalid,
     serialize_device,
     serialize_devices,
 )
-from .state import load_device_states, serialize_device_state
+from .state import load_persisted_states, serialize_device_state
 
 _LOGGER = logging.getLogger(__name__)
 _CONVERSION_ERRORS = (TypeError, ValueError)
@@ -41,6 +51,17 @@ _CONVERSION_ERRORS = (TypeError, ValueError)
 MODULE_ID = "devices"
 INTERVAL_S = 10.0
 MEASURED_POWER_MAX_AGE_S = 60.0
+FORCE_MAX_S = 24 * 3600
+STATE_SAVE_INTERVAL_S = 60.0
+
+
+def _reading_timestamp(state: State) -> datetime | None:
+    timestamps = [
+        timestamp
+        for timestamp in (state.last_updated, state.last_reported)
+        if isinstance(timestamp, datetime)
+    ]
+    return max(timestamps) if timestamps else None
 
 
 class StorageProtocol(Protocol):
@@ -51,7 +72,7 @@ class StorageProtocol(Protocol):
 
     def async_delay_save_config(self) -> None: ...
 
-    def async_delay_save_state(self) -> None: ...
+    async def async_flush_state(self) -> None: ...
 
 
 class DevicesModule:
@@ -62,9 +83,16 @@ class DevicesModule:
         self._storage: StorageProtocol | None = None
         self._devices: dict[str, DeviceSettings] = {}
         self._states: dict[str, DeviceState] = {}
+        self._override_until: dict[str, datetime | None] = {}
+        self._observed_known: dict[str, bool] = {}
         self._demands: dict[str, Demand] = {}
         self._grants: dict[str, Grant] = {}
         self._actions: dict[str, Action] = {}
+        self._dropped_keys: list[str] = []
+        self._state_dirty = False
+        self._last_written_state: dict[str, Any] = {}
+        self._cancel_periodic_save: Callable[[], None] | None = None
+        self._cancel_stop_listener: Callable[[], None] | None = None
 
     @property
     def module_id(self) -> str:
@@ -86,28 +114,112 @@ class DevicesModule:
         config = self._storage.config
         modules = config.get("modules")
         section = modules.get("devices") if isinstance(modules, dict) else None
-        self._devices = parse_devices_section(section)
+        self._devices, dropped = parse_devices_section_with_invalid(section)
+        self._dropped_keys = dropped
         raw_states = self._storage.state.get("devices")
-        self._states = load_device_states(list(self._devices), raw_states)
+        raw_snapshot = raw_states if isinstance(raw_states, dict) else {}
+        self._states, self._override_until = load_persisted_states(list(self._devices), raw_states)
+        for key, state in list(self._states.items()):
+            until = self._override_until.get(key)
+            if state.override is Override.AUTO:
+                self._override_until[key] = None
+            elif until is None:
+                self._states[key] = replace(state, override=Override.AUTO)
+                self._override_until[key] = None
+        self._observed_known = {key: False for key in self._devices}
         self._demands = {}
         self._grants = {}
         self._actions = {}
+        self._last_written_state = raw_snapshot
+        self._state_dirty = False
         self._write_devices_section()
         self._persist_states()
+        self._cancel_periodic_save = async_track_time_interval(
+            self._hass,
+            self._async_periodic_save,
+            timedelta(seconds=STATE_SAVE_INTERVAL_S),
+            cancel_on_shutdown=True,
+        )
+        self._cancel_stop_listener = self._hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._async_handle_stop
+        )
 
     async def async_unload(self) -> None:
-        """Persist runtime state and release the Home Assistant reference."""
+        """Flush pending state and release Home Assistant references."""
+        if self._cancel_periodic_save is not None:
+            self._cancel_periodic_save()
+            self._cancel_periodic_save = None
+        if self._cancel_stop_listener is not None:
+            self._cancel_stop_listener()
+            self._cancel_stop_listener = None
         self._persist_states()
+        await self._async_flush_state()
         self._hass = None
+
+    def dropped_device_keys(self) -> list[str]:
+        """Return device keys discarded by the S4 element-wise loader."""
+        return list(self._dropped_keys)
+
+    async def _async_periodic_save(self, now: datetime) -> None:
+        del now
+        if self._state_dirty:
+            await self._async_flush_state()
+
+    async def _async_handle_stop(self, event: Event) -> None:
+        del event
+        await self._async_flush_state()
+
+    async def _async_flush_state(self) -> None:
+        if self._storage is None:
+            return
+        snapshot = self._serialize_states()
+        self._storage.state["devices"] = snapshot
+        if snapshot == self._last_written_state:
+            self._state_dirty = False
+            return
+        await self._storage.async_flush_state()
+        self._last_written_state = snapshot
+        self._state_dirty = False
+
+    def _serialize_states(self) -> dict[str, Any]:
+        serialized: dict[str, Any] = {}
+        for key, device_state in self._states.items():
+            safe_state = device_state if isinstance(device_state, DeviceState) else DeviceState()
+            serialized[key] = serialize_device_state(safe_state, self._override_until.get(key))
+        return serialized
+
+    def _expire_overrides(self, now: datetime) -> None:
+        changed = False
+        for key, state in list(self._states.items()):
+            if not isinstance(state, DeviceState):
+                continue
+            if state.override is Override.AUTO:
+                if self._override_until.get(key) is not None:
+                    self._override_until[key] = None
+                    changed = True
+                continue
+            until = self._override_until.get(key)
+            if until is None or now >= until:
+                self._states[key] = replace(state, override=Override.AUTO)
+                self._override_until[key] = None
+                changed = True
+        if changed:
+            self._persist_states()
 
     def prepare(self, now: datetime) -> None:
         """Read observed states, detect manual actions and update runtime counters."""
         if self._hass is None:
             return
+        self._expire_overrides(now)
         for key, settings in self._devices.items():
             state = self._states.get(key, DeviceState())
             observed = self._hass.states.get(settings.config.entity_id)
-            observed_on = observed is not None and observed.state == STATE_ON
+            if observed is None or observed.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                self._observed_known[key] = False
+                self._states[key] = state
+                continue
+            self._observed_known[key] = True
+            observed_on = observed.state == STATE_ON
             measured = self._read_measured_power(settings.measured_power_entity, now)
             try:
                 detected = detect_manual_action(settings.config, state, observed_on, now)
@@ -141,6 +253,7 @@ class DevicesModule:
 
     def declare(self, now: datetime) -> list[Demand]:
         """Declare one Demand per configured device."""
+        self._expire_overrides(now)
         offpeak = self._offpeak_active()
         demands: list[Demand] = []
         for key, settings in self._devices.items():
@@ -160,12 +273,16 @@ class DevicesModule:
 
     def apply(self, grants: list[Grant], now: datetime) -> None:
         """Decide and execute actions for the received grants."""
+        self._expire_overrides(now)
         by_key = {grant.key: grant for grant in grants}
         for key, settings in self._devices.items():
             grant = by_key.get(key)
             if grant is None:
                 continue
             self._grants[key] = grant
+            if not self._observed_known.get(key, False):
+                self._actions[key] = Action.NONE
+                continue
             state = self._states.get(key, DeviceState())
             try:
                 action = decide_action(settings.config, state, grant, now)
@@ -183,8 +300,6 @@ class DevicesModule:
             )
             self._schedule_action(settings.config.entity_id, action)
         self._persist_states()
-        if self._storage is not None:
-            self._storage.async_delay_save_state()
 
     def plan_metadata(self) -> dict[str, dict[str, object]]:
         """Expose name, priority, demand flexibility and requested power for the plan."""
@@ -232,13 +347,21 @@ class DevicesModule:
             raise RuntimeError("devices module requires bound storage")
         if key in self._devices:
             raise ValidationError("device key already exists")
+        if len(self._devices) >= MAX_DEVICES:
+            raise ValidationError("device limit reached")
         settings = parse_device_entry(key, raw)
+        if any(
+            existing.config.entity_id == settings.config.entity_id
+            for existing in self._devices.values()
+        ):
+            raise ValidationError("entity_id is already used by another device")
         self._devices[key] = settings
         self._states[key] = DeviceState()
+        self._override_until[key] = None
+        self._observed_known[key] = False
         self._write_devices_section()
         self._persist_states()
         self._storage.async_delay_save_config()
-        self._storage.async_delay_save_state()
         return settings
 
     def update_device(self, key: str, changes: dict[str, Any]) -> DeviceSettings:
@@ -254,6 +377,13 @@ class DevicesModule:
                 raise ValidationError("device key cannot be changed")
             merged[field_name] = value
         settings = parse_device_entry(key, merged)
+        if any(
+            other_key != key and other.config.entity_id == settings.config.entity_id
+            for other_key, other in self._devices.items()
+        ):
+            raise ValidationError("entity_id is already used by another device")
+        if settings.config.entity_id != existing.config.entity_id:
+            self._observed_known[key] = False
         self._devices[key] = settings
         self._write_devices_section()
         self._storage.async_delay_save_config()
@@ -267,16 +397,17 @@ class DevicesModule:
             raise KeyError(key)
         del self._devices[key]
         self._states.pop(key, None)
+        self._override_until.pop(key, None)
+        self._observed_known.pop(key, None)
         self._demands.pop(key, None)
         self._grants.pop(key, None)
         self._actions.pop(key, None)
         self._write_devices_section()
         self._persist_states()
         self._storage.async_delay_save_config()
-        self._storage.async_delay_save_state()
 
     def set_override(self, key: str, option: str) -> None:
-        """Persist the manual force selection of one device."""
+        """Persist the bounded manual force selection of one device."""
         if self._storage is None:
             raise RuntimeError("devices module requires bound storage")
         if key not in self._devices:
@@ -286,9 +417,13 @@ class DevicesModule:
         except ValueError as error:
             raise ValidationError("override is not a known value") from error
         state = self._states.get(key, DeviceState())
+        if override is Override.AUTO:
+            until: datetime | None = None
+        else:
+            until = dt_util.utcnow() + timedelta(seconds=FORCE_MAX_S)
+        self._override_until[key] = until
         self._states[key] = replace(state, override=override)
         self._persist_states()
-        self._storage.async_delay_save_state()
 
     def _write_devices_section(self) -> None:
         if self._storage is None:
@@ -303,10 +438,9 @@ class DevicesModule:
     def _persist_states(self) -> None:
         if self._storage is None:
             return
-        state = self._storage.state
-        state["devices"] = {
-            key: serialize_device_state(device_state) for key, device_state in self._states.items()
-        }
+        snapshot = self._serialize_states()
+        self._storage.state["devices"] = snapshot
+        self._state_dirty = snapshot != self._last_written_state
 
     def _offpeak_active(self) -> bool:
         if self._storage is None:
@@ -333,7 +467,7 @@ class DevicesModule:
         state = self._hass.states.get(entity_id)
         if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return None
-        timestamp = state.last_updated
+        timestamp = _reading_timestamp(state)
         if timestamp is None:
             return None
         try:

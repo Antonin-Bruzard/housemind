@@ -151,6 +151,10 @@ class HousemindStorage:
         """Schedule a delayed write of the persisted state."""
         self._state_store.async_delay_save(lambda: self.state, STATE_SAVE_DELAY_S)
 
+    async def async_flush_state(self) -> None:
+        """Write the persisted state immediately (periodic or stop flush)."""
+        await self._state_store.async_save(self.state)
+
     async def async_flush(self) -> None:
         """Write both documents immediately (used on unload)."""
         await self._config_store.async_save(self.config)

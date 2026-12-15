@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 
 from ..core.budget import EnergyConfig, EnergyMode, EnergyReadings
 from ..core.validation import (
@@ -206,13 +206,22 @@ def offpeak_active(hass: HomeAssistant, settings: EnergySettings) -> bool:
     return state.state == STATE_ON
 
 
+def _reading_timestamp(state: State) -> datetime | None:
+    timestamps = [
+        timestamp
+        for timestamp in (state.last_updated, state.last_reported)
+        if isinstance(timestamp, datetime)
+    ]
+    return max(timestamps) if timestamps else None
+
+
 def _read_raw(hass: HomeAssistant, entity_id: str | None) -> tuple[float | None, datetime | None]:
     if entity_id is None:
         return None, None
     state = hass.states.get(entity_id)
     if state is None:
         return None, None
-    timestamp = state.last_updated
+    timestamp = _reading_timestamp(state)
     if state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
         return None, timestamp
     try:

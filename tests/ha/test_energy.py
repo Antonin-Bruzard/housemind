@@ -216,3 +216,38 @@ async def test_offpeak_active_variants(hass: HomeAssistant) -> None:
     assert not offpeak_active(hass, EnergySettings(offpeak_entity="input_boolean.example_offpeak"))
     assert not offpeak_active(hass, EnergySettings(offpeak_entity="schedule.example_offpeak"))
     assert not offpeak_active(hass, EnergySettings(offpeak_entity="sensor.example_missing"))
+
+
+async def test_stable_sensor_uses_last_reported_when_still_fresh(
+    hass: HomeAssistant, freezer
+) -> None:
+    start = dt_util.utcnow()
+    hass.states.async_set("sensor.example_solar", "1500")
+    hass.states.async_set("sensor.example_load", "500")
+    first = hass.states.get("sensor.example_solar")
+    assert first is not None
+    assert first.last_updated == first.last_reported == start
+
+    report_time = start + timedelta(seconds=60)
+    freezer.move_to(report_time)
+    hass.states.async_set("sensor.example_solar", "1500")
+    hass.states.async_set("sensor.example_load", "500")
+    stable = hass.states.get("sensor.example_solar")
+    assert stable is not None
+    assert stable.last_updated == start
+    assert stable.last_reported == report_time
+
+    settings = EnergySettings.from_dict(
+        {
+            "solar_power": "sensor.example_solar",
+            "load_power": "sensor.example_load",
+            "max_age_s": 30,
+        }
+    )
+    snapshot = read_energy_snapshot(hass, settings, report_time)
+    assert snapshot.readings.solar_at == report_time
+    assert snapshot.readings.load_at == report_time
+    assert snapshot.sources["solar_w"] == 1500.0
+    assert snapshot.sources["load_w"] == 500.0
+    assert "solar" not in snapshot.unavailable_sources
+    assert "load" not in snapshot.unavailable_sources

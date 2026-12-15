@@ -5,20 +5,27 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.housemind.core.contract import Flexibility, Grant, Reason
 from custom_components.housemind.core.validation import ValidationError
 from custom_components.housemind.ha.storage import HousemindStorage
 from custom_components.housemind.modules.devices.adapters import (
+    FORCE_MAX_S,
+    MAX_DEVICES,
+    STATE_SAVE_INTERVAL_S,
     DeviceSettings,
     DevicesModule,
     parse_device_entry,
     parse_device_state,
     parse_devices_section,
+    parse_devices_section_with_invalid,
     serialize_device,
     serialize_device_state,
 )
@@ -171,7 +178,9 @@ def test_state_serialization_round_trip() -> None:
         last_command_at=NOW - timedelta(seconds=5),
         last_commanded_on=False,
     )
-    raw = serialize_device_state(state)
+    until = NOW + timedelta(hours=24)
+    raw = serialize_device_state(state, until)
+    assert raw["override_until"] == until.isoformat()
     parsed = parse_device_state(raw)
     assert parsed.is_on is True
     assert parsed.runtime_24h_s == 120.0
@@ -205,6 +214,7 @@ def test_state_serialization_round_trip() -> None:
         {"runtime_24h_s": 86401},
         {"manual_grace_until": "bad"},
         {"last_command_at": "bad"},
+        {"override_until": "bad"},
         {"runtime_24h_s": 10, "segments": None},
     ],
 )
@@ -217,9 +227,9 @@ async def test_setup_is_element_by_element_and_drops_invalid(
     hass: HomeAssistant, caplog: pytest.LogCaptureFixture
 ) -> None:
     devices = {
-        "good": VALID_RAW,
-        "bad_config": {**VALID_RAW, "priority": 999},
-        "bad_state": VALID_RAW,
+        "good": {**VALID_RAW, "entity_id": "switch.device_1"},
+        "bad_config": {**VALID_RAW, "entity_id": "switch.device_2", "priority": 999},
+        "bad_state": {**VALID_RAW, "entity_id": "switch.device_3"},
     }
     states = {
         "good": {"runtime_24h_s": 15.0, "override": "auto"},
@@ -426,6 +436,7 @@ async def test_declare_variants_and_offpeak(hass: HomeAssistant) -> None:
         runtime_segments=(RuntimeSegment(NOW),),
         override=Override.OFF,
     )
+    module._override_until["device_1"] = NOW + timedelta(hours=1)
     demand = module.declare(NOW)[0]
     assert demand.flexibility is Flexibility.FORCED
     assert demand.wants_power is False
@@ -435,6 +446,7 @@ async def test_declare_variants_and_offpeak(hass: HomeAssistant) -> None:
         runtime_segments=(RuntimeSegment(NOW),),
         override=Override.ON,
     )
+    module._override_until["device_1"] = NOW + timedelta(hours=1)
     assert module.declare(NOW)[0].flexibility is Flexibility.FORCED
 
     module._states["device_1"] = DeviceState(
@@ -669,3 +681,281 @@ async def test_config_mutations_and_metadata(hass: HomeAssistant) -> None:
     assert storage.state["devices"] == {}
     with pytest.raises(KeyError):
         module.remove_device("device_1")
+
+
+def test_parse_devices_section_duplicate_entity_and_limit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        result, dropped = parse_devices_section_with_invalid(
+            {
+                "devices": {
+                    "first": {**VALID_RAW, "entity_id": "switch.device_1"},
+                    "second": {**VALID_RAW, "entity_id": "switch.device_1"},
+                }
+            }
+        )
+    assert list(result) == ["first"]
+    assert dropped == ["second"]
+    assert "duplicate entity_id for key second" in caplog.text
+
+    raw_devices = {
+        f"device_{index}": {
+            **VALID_RAW,
+            "entity_id": f"switch.device_{index}",
+            "name": f"Device {index}",
+        }
+        for index in range(1, MAX_DEVICES + 2)
+    }
+    with caplog.at_level(logging.WARNING):
+        loaded, dropped = parse_devices_section_with_invalid({"devices": raw_devices})
+    assert len(loaded) == MAX_DEVICES
+    assert dropped == [f"device_{MAX_DEVICES + 1}"]
+    assert "above the limit" in caplog.text
+
+
+async def test_add_and_update_reject_duplicate_entity_and_limit(
+    hass: HomeAssistant,
+) -> None:
+    devices = {
+        f"device_{index}": {
+            **VALID_RAW,
+            "entity_id": f"switch.device_{index}",
+            "name": f"Device {index}",
+        }
+        for index in range(1, MAX_DEVICES + 1)
+    }
+    module, _ = await _make_module(hass, devices)
+    assert len(module.device_keys()) == MAX_DEVICES
+    with pytest.raises(ValidationError):
+        module.add_device(
+            "device_extra",
+            {**VALID_RAW, "entity_id": "switch.device_extra"},
+        )
+
+    small, _ = await _make_module(hass, {"one": {**VALID_RAW, "entity_id": "switch.device_1"}})
+    with pytest.raises(ValidationError):
+        small.add_device("two", {**VALID_RAW, "entity_id": "switch.device_1"})
+    small.add_device("two", {**VALID_RAW, "entity_id": "switch.device_2"})
+    with pytest.raises(ValidationError):
+        small.update_device("two", {"entity_id": "switch.device_1"})
+
+
+async def test_unknown_pilot_state_preserves_state_and_skips_runtime_or_grace(
+    hass: HomeAssistant,
+) -> None:
+    hass.states.async_set("switch.device_1", "on")
+    raw = {**VALID_RAW, "manual_grace_s": 300}
+    module, _ = await _make_module(hass, {"device_1": raw})
+    module.prepare(NOW)
+    module.prepare(NOW + timedelta(hours=1))
+    before = module.get_state("device_1")
+    assert before is not None and before.is_on is True
+    assert before.manual_grace_until is None
+    assert before.runtime_24h_s == pytest.approx(3600.0, abs=1.0)
+
+    hass.states.async_set("switch.device_1", "unavailable")
+    module.prepare(NOW + timedelta(hours=1, seconds=100))
+    assert module.get_state("device_1") == before
+
+    hass.states.async_set("switch.device_1", "unknown")
+    module.prepare(NOW + timedelta(hours=1, seconds=200))
+    assert module.get_state("device_1") == before
+
+    hass.states.async_remove("switch.device_1")
+    module.prepare(NOW + timedelta(hours=1, seconds=300))
+    assert module.get_state("device_1") == before
+
+    hass.states.async_set("switch.device_1", "on")
+    module.prepare(NOW + timedelta(hours=1, seconds=310))
+    after = module.get_state("device_1")
+    assert after is not None
+    assert after.manual_grace_until is None
+    assert 3600.0 <= after.runtime_24h_s <= 3920.0
+
+
+async def test_unknown_pilot_state_blocks_commands_and_preserves_restart_state(
+    hass: HomeAssistant,
+) -> None:
+    calls: list[str] = []
+
+    def record(call: Any) -> None:
+        calls.append(str(call.service))
+
+    hass.services.async_register("homeassistant", "turn_on", record)
+    hass.services.async_register("homeassistant", "turn_off", record)
+    hass.states.async_set("switch.device_1", "on")
+    module, _ = await _make_module(hass, {"device_1": VALID_RAW})
+    module.prepare(NOW)
+    before = module.get_state("device_1")
+    assert before is not None and before.is_on is True
+    hass.states.async_set("switch.device_1", "unavailable")
+    module.prepare(NOW + timedelta(seconds=10))
+    module.apply(
+        [Grant("device_1", False, Reason.SENSORS_UNAVAILABLE)], NOW + timedelta(seconds=10)
+    )
+    await hass.async_block_till_done()
+    assert calls == []
+    assert module.get_state("device_1") == before
+
+    persisted = serialize_device_state(
+        DeviceState(is_on=True, runtime_24h_s=120.0, runtime_segments=(RuntimeSegment(NOW),))
+    )
+    module2, _ = await _make_module(
+        hass,
+        {"device_1": VALID_RAW},
+        {"device_1": persisted},
+    )
+    hass.states.async_remove("switch.device_1")
+    module2.prepare(NOW)
+    assert module2.get_state("device_1") == parse_device_state(persisted)
+    hass.states.async_set("switch.device_1", "on")
+    module2.prepare(NOW + timedelta(seconds=10))
+    state = module2.get_state("device_1")
+    assert state is not None and state.manual_grace_until is None
+
+
+async def test_state_written_periodically_when_changed_and_on_stop(
+    hass: HomeAssistant,
+    hass_storage: dict[str, Any],
+    freezer: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    start = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+    freezer.move_to(start)
+    hass.states.async_set("switch.device_1", "off")
+    storage = HousemindStorage(hass)
+    await storage.async_load()
+    storage.config = {
+        "energy": {},
+        "modules": {"devices": {"devices": {"device_1": VALID_RAW}}},
+    }
+    storage.state = {"devices": {}}
+    module = DevicesModule()
+    module.bind_storage(storage)
+    await module.async_setup(hass)
+
+    def fire_interval() -> None:
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + timedelta(seconds=STATE_SAVE_INTERVAL_S + 1)
+        )
+
+    fire_interval()
+    await hass.async_block_till_done()
+    assert "housemind_state" in hass_storage
+    assert hass_storage["housemind_state"]["data"]["devices"]["device_1"]["override"] == "auto"
+    assert module._state_dirty is False
+
+    writes = AsyncMock(wraps=storage.async_flush_state)
+    monkeypatch.setattr(storage, "async_flush_state", writes)
+    fire_interval()
+    await hass.async_block_till_done()
+    assert writes.await_count == 0
+
+    hass.states.async_set("switch.device_1", "on")
+    module.prepare(dt_util.utcnow())
+    assert module._state_dirty is True
+    fire_interval()
+    await hass.async_block_till_done()
+    assert writes.await_count == 1
+    persisted = hass_storage["housemind_state"]["data"]["devices"]["device_1"]
+    assert persisted["segments"]
+
+    hass.states.async_set("switch.device_1", "off")
+    module.prepare(dt_util.utcnow() + timedelta(seconds=10))
+    assert module._state_dirty is True
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert writes.await_count == 2
+    await module.async_unload()
+
+
+async def test_force_override_expires_after_24h_and_restarts(
+    hass: HomeAssistant,
+    freezer: Any,
+) -> None:
+    start = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+    freezer.move_to(start)
+    hass.states.async_set("switch.device_1", "off")
+    module, storage = await _make_module(hass, {"device_1": VALID_RAW})
+    module.prepare(start)
+    module.set_override("device_1", "on")
+    expected_until = start + timedelta(seconds=FORCE_MAX_S)
+    assert module.get_state("device_1").override is Override.ON
+    assert module._override_until["device_1"] == expected_until
+    serialized = storage.state["devices"]["device_1"]
+    assert serialized["override_until"] == expected_until.isoformat()
+
+    later = start + timedelta(hours=2)
+    freezer.move_to(later)
+    module.set_override("device_1", "off")
+    assert module._override_until["device_1"] == later + timedelta(seconds=FORCE_MAX_S)
+    module.set_override("device_1", "off")
+    assert module._override_until["device_1"] == later + timedelta(seconds=FORCE_MAX_S)
+
+    expiry = later + timedelta(seconds=FORCE_MAX_S)
+    freezer.move_to(expiry - timedelta(seconds=1))
+    module.prepare(expiry - timedelta(seconds=1))
+    assert module.get_state("device_1").override is Override.OFF
+    freezer.move_to(expiry)
+    module.prepare(expiry)
+    assert module.get_state("device_1").override is Override.AUTO
+    assert module._override_until["device_1"] is None
+    assert storage.state["devices"]["device_1"]["override"] == "auto"
+    assert storage.state["devices"]["device_1"]["override_until"] is None
+
+    # New selection restarts the delay from the new instant.
+    restart = expiry + timedelta(minutes=5)
+    freezer.move_to(restart)
+    module.set_override("device_1", "on")
+    assert module._override_until["device_1"] == restart + timedelta(seconds=FORCE_MAX_S)
+    await module.async_unload()
+
+
+async def test_persisted_override_until_restored_and_legacy_expires(
+    hass: HomeAssistant,
+    freezer: Any,
+) -> None:
+    start = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+    freezer.move_to(start)
+    hass.states.async_set("switch.device_1", "off")
+    until = start + timedelta(hours=10)
+    persisted = serialize_device_state(DeviceState(is_on=False, override=Override.ON), until)
+    module, _ = await _make_module(hass, {"device_1": VALID_RAW}, {"device_1": persisted})
+    assert module.get_state("device_1").override is Override.ON
+    assert module._override_until["device_1"] == until
+    module.prepare(until - timedelta(seconds=1))
+    assert module.get_state("device_1").override is Override.ON
+    module.prepare(until)
+    assert module.get_state("device_1").override is Override.AUTO
+    await module.async_unload()
+
+    legacy = serialize_device_state(DeviceState(is_on=False, override=Override.ON))
+    legacy.pop("override_until")
+    module2, _ = await _make_module(hass, {"device_1": VALID_RAW}, {"device_1": legacy})
+    assert module2.get_state("device_1").override is Override.AUTO
+    assert module2._override_until["device_1"] is None
+    await module2.async_unload()
+
+
+async def test_measured_power_uses_last_reported_when_stable(
+    hass: HomeAssistant,
+    freezer: Any,
+) -> None:
+    start = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+    freezer.move_to(start)
+    hass.states.async_set("switch.device_1", "on")
+    hass.states.async_set("sensor.device_1_power", "500")
+    report_time = start + timedelta(seconds=90)
+    freezer.move_to(report_time)
+    hass.states.async_set("sensor.device_1_power", "500")
+    reported_state = hass.states.get("sensor.device_1_power")
+    assert reported_state is not None
+    assert reported_state.last_updated == start
+    assert reported_state.last_reported == report_time
+    raw = {**VALID_RAW, "measured_power_entity": "sensor.device_1_power"}
+    module, _ = await _make_module(hass, {"device_1": raw})
+    module.prepare(report_time)
+    state = module.get_state("device_1")
+    assert state is not None and state.measured_power_w == 500.0
+    await module.async_unload()
